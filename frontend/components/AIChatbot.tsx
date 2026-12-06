@@ -677,17 +677,28 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between gap-4 mt-2 pt-1 border-t border-border/20 text-[10px] text-muted-foreground/80">
+                    <div
+                      className={`flex items-center justify-between gap-4 mt-2 pt-1 border-t text-[10px] ${
+                        isUser
+                          ? "border-primary-foreground/20 text-primary-foreground/75"
+                          : "border-border/20 text-muted-foreground/80"
+                      }`}
+                    >
                       <span>{message.timestamp}</span>
-                      {!isUser && message.content && (
+                      {message.content && (
                         <button
+                          type="button"
                           onClick={() => handleCopy(message.id, message.content)}
-                          className="opacity-0 group-hover:opacity-100 transition-opacity hover:text-foreground flex items-center gap-1"
+                          className={`opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 cursor-pointer ${
+                            isUser
+                              ? "hover:text-primary-foreground"
+                              : "hover:text-foreground"
+                          }`}
                         >
                           {copiedId === message.id ? (
                             <>
-                              <Check className="w-3 h-3 text-emerald-500" />
-                              <span className="text-emerald-500">Copied</span>
+                              <Check className={`w-3 h-3 ${isUser ? "text-emerald-200" : "text-emerald-500"}`} />
+                              <span className={isUser ? "text-emerald-200" : "text-emerald-500"}>Copied</span>
                             </>
                           ) : (
                             <>

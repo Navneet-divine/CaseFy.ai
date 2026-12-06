@@ -1,6 +1,6 @@
 # Production-Ready AI Chatbot Architecture
 
-Welcome to the development log and architecture guide for the **AI Chatbot** in CaseFy.ai. This document tracks our progression from a simple LLM prompt-response cycle to a full autonomous multi-tool agent with persistent memory.
+Welcome to the development log and architecture guide for the **AI Chatbot** in CaseFy.ai. This document tracks our progression from a simple LLM prompt-response cycle to a full autonomous multi-tool agent with **LangGraph** orchestration, Short-Term Memory, and Long-Term Memory.
 
 ---
 
@@ -9,38 +9,131 @@ Welcome to the development log and architecture guide for the **AI Chatbot** in 
 | Status | Topic | Description |
 | :---: | :--- | :--- |
 | ✅ | **1. LLM Responses & Real-Time Streaming** | Base Prompt $\rightarrow$ Response, real-time SSE token streaming, ChatGPT-grade Markdown (tables, copyable code blocks), clean MVC controller & routes, custom Casefy AI identity. |
-| ✅ | **2. Conversation Summary Buffer Memory** | Hybrid ChatGPT-style memory: active sliding window (6 recent messages) + automatic LLM compression of older dialogue into a running summary injected into system prompt. |
+| ✅ | **2. LangGraph Minimal Workflow (`START -> chatNode -> END`)** | Migrated chat execution to `@langchain/langgraph`, `@langchain/core`, and `@langchain/groq` (`ChatGroq`) with `streamMode: 'messages'`. |
 | ✅ | **3. PostgreSQL Session Persistence & History** | Storing conversations and messages in Neon PostgreSQL via Prisma. Full CRUD (list, fetch, rename, delete) and clean dynamic routes (`/chatbot/[id]`). |
 | ✅ | **4. In-Memory Client Caching & UX State** | React `AppContext` caching for zero-network tab switching, skeleton loaders, and collapsible sidebar state persistence via `localStorage`. |
-| ⏳ | **5. Context Window Boundaries & Token Exceed Limits** | Token calculations for `openai/gpt-oss-120b`, overflow detection, automatic message truncation, and compaction. |
-| ⏳ | **6. Real-Time Tools & Function Calling** | Live Web Search tool, PPT presentation generator, Image generation, and autonomous tool-calling execution loops. |
-| ⏳ | **7. Production Hardening** | Input guardrails, Zod schema validation, rate-limit retries, and fallback handling. |
+| ✅ | **5. LangGraph Short-Term & Long-Term Memory** | **Short-Term:** `PostgresSaver` checkpointer (`thread_id = conversation.id`). **Long-Term:** `PostgresStore` (`["memories", userId]`) with `loadMemoryNode` $\rightarrow$ `chatNode` $\rightarrow$ `saveMemoryNode`. |
+| ⏳ | **6. Context Window Boundaries & Token Exceed Limits** | Token calculations for `openai/gpt-oss-120b`, overflow detection, automatic message trimming/compaction, and rate-limit safety. |
+| ⏳ | **7. Real-Time Tools & Agentic ReAct Loop** | `ToolNode` + conditional edges for Web Search, PPT generation, Image generation, and Case RAG tools. |
+| ⏳ | **8. Production Hardening** | Input guardrails, Zod schema validation, rate-limit retries, and fallback handling. |
 
 ---
 
 ## ⚡ Tech Stack & Architecture
 
 - **LLM Provider:** [Groq Cloud](https://console.groq.com/) (Free Tier, ultra-fast inference).
-- **Active Model:** `openai/gpt-oss-120b` (High-parameter open model running on Groq inference).
-- **Database & ORM:** Neon PostgreSQL + Prisma ORM.
-- **Backend Architecture (Clean MVC):**
-  - **Prisma Client:** [`backend/src/lib/prisma.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/lib/prisma.ts)
-  - **AI Utilities:** [`backend/src/utils/ai.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/utils/ai.ts) (Configures the OpenAI client instance and exports `CASEFY_SYSTEM_PROMPT`).
-  - **Memory Utilities:** [`backend/src/utils/memory.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/utils/memory.ts) (Title generator, sliding window condensation, and system prompt augmentation).
-  - **Controller:** [`backend/src/controllers/chat.controller.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/controllers/chat.controller.ts) (Handles streaming loop, conversation CRUD, validation, and completions).
-  - **Router:** [`backend/src/routes/chat.routes.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/routes/chat.routes.ts) (Mounted at `/api/chat`, protected with `isAuthenticated`).
+- **Active Model:** `openai/gpt-oss-120b` (via `@langchain/groq` `ChatGroq`).
+- **AI Orchestration:** [LangGraph.js](https://langchain-ai.github.io/langgraphjs/) (`@langchain/langgraph`, `@langchain/langgraph-checkpoint-postgres`).
+- **Database & ORM:** Neon PostgreSQL + Prisma ORM (UI history) + `pg` (`PostgresSaver` & `PostgresStore`).
+- **Backend Folder Structure (`backend/src/`):**
+  ```text
+  backend/src/
+  ├── ai/
+  │   ├── llm.ts                     # Streaming `llm` + non-streaming `extractorLlm`
+  │   ├── state.ts                   # `ChatStateAnnotation` (messages + longTermMemories)
+  │   ├── graph.ts                   # Compiled `chatGraph` ({ checkpointer, store })
+  │   ├── memory/
+  │   │   ├── checkpointer.ts        # Short-Term Memory: PostgresSaver (`thread_id`)
+  │   │   └── store.ts               # Long-Term Memory: PostgresStore (`["memories", userId]`)
+  │   └── nodes/
+  │       ├── loadMemory.node.ts     # Loads user facts from PostgresStore
+  │       ├── chat.node.ts           # Injects Long-Term Memory + calls ChatGroq
+  │       └── saveMemory.node.ts     # Extracts & saves new user facts via extractorLlm
+  ├── controllers/
+  │   └── chat.controller.ts         # Auth, Prisma UI persistence, LangGraph SSE streaming
+  ├── routes/
+  │   └── chat.routes.ts             # Mounted at `/api/chat` (protected by `isAuthenticated`)
+  ├── utils/
+  │   └── ai.ts                      # `CASEFY_SYSTEM_PROMPT`
+  └── lib/
+      └── prisma.ts                  # Prisma client
+  ```
 - **Frontend Stack:**
   - Next.js (App Router), React, Tailwind CSS.
-  - Route Architecture: Dynamic Route [`frontend/app/chatbot/[id]/page.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/app/chatbot/[id]/page.tsx) and index [`frontend/app/chatbot/page.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/app/chatbot/page.tsx).
+  - Route Architecture: [`frontend/app/chatbot/page.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/app/chatbot/page.tsx) and [`frontend/app/chatbot/[id]/page.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/app/chatbot/[id]/page.tsx).
   - Global In-Memory Cache: [`frontend/context/AppContext.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/context/AppContext.tsx) (prevents repeated fetches on tab switches).
   - Markdown Engine: `react-markdown` + `remark-gfm` with custom `CodeBlock` component (dark theme + one-click copy).
-  - Navigation: Shadcn collapsible sidebar with persistent history dropdown and active conversation indicators.
+  - Navigation: Shadcn collapsible sidebar ([`frontend/components/Sidebar.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/components/Sidebar.tsx)) with persistent history dropdown.
 
 ---
 
-## 🗄️ Database Schema ([`backend/prisma/schema.prisma`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/prisma/schema.prisma))
+## 🔀 LangGraph Workflow & Dual Memory Architecture
 
-We persist all conversations and messages directly in **Neon PostgreSQL**, completely decoupled from Legal Cases:
+We use **LangGraph `StateGraph`** with two complementary PostgreSQL persistence layers:
+
+| Memory Type | LangGraph Mechanism | Scope | What It Remembers |
+| :--- | :--- | :--- | :--- |
+| **Short-Term Memory** | `PostgresSaver` (`checkpointer`) | Single Conversation (`thread_id = conversation.id`) | All messages (`HumanMessage`, `AIMessage`) inside the current chat thread. |
+| **Long-Term Memory** | `PostgresStore` (`store`) | All Conversations (`namespace = ["memories", userId]`) | Durable user facts & preferences (name, profession, tech stack, goals) across every chat. |
+
+### Workflow Execution Lifecycle
+
+```mermaid
+flowchart TD
+    A(["START (HumanMessage + thread_id + user_id)"]) --> B["PostgresSaver loads thread messages"]
+    B --> C["loadMemoryNode: store.search(['memories', userId])"]
+    C --> D["chatNode: SystemPrompt + Long-Term Facts + Short-Term Messages"]
+    D --> E["Stream tokens to Frontend SSE (filter: langgraph_node === 'chatNode')"]
+    D --> F["saveMemoryNode: extractorLlm extracts new durable facts"]
+    F --> G["store.put(['memories', userId], sha256Key, { fact })"]
+    G --> H(["PostgresSaver saves updated thread state -> END"])
+```
+
+---
+
+### Key Implementation Details
+
+#### 1. Extended Graph State ([`backend/src/ai/state.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/state.ts))
+Combines LangGraph's built-in `MessagesAnnotation` (which automatically appends new turns) with `longTermMemories: string[]` loaded per turn:
+
+```typescript
+export const ChatStateAnnotation = Annotation.Root({
+  ...MessagesAnnotation.spec,
+  longTermMemories: Annotation<string[]>({
+    reducer: (_prev, next) => next,
+    default: () => [],
+  }),
+});
+```
+
+#### 2. Two `ChatGroq` Models ([`backend/src/ai/llm.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/llm.ts))
+- **`llm`** (`streaming: true`, `temperature: 0.7`, `maxTokens: 2048`): Powers `chatNode` for real-time user replies.
+- **`extractorLlm`** (`streaming: false`, `temperature: 0`, `maxTokens: 300`): Powers `saveMemoryNode` for deterministic JSON fact extraction.
+
+#### 3. Graph Nodes
+- **[`loadMemoryNode`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/nodes/loadMemory.node.ts):** Queries `config.store.search(['memories', userId], { limit: 25 })` and populates `state.longTermMemories`.
+- **[`chatNode`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/nodes/chat.node.ts):** Appends `[LONG-TERM USER MEMORY]` to `CASEFY_SYSTEM_PROMPT` when facts exist, then invokes `llm` with `[SystemMessage, ...state.messages]`.
+- **[`saveMemoryNode`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/nodes/saveMemory.node.ts):** Compares the latest `HumanMessage` against `state.longTermMemories` via `extractorLlm` to extract up to 5 **new** durable facts as a JSON array and persists them with `store.put(...)`. Wrapped in `try/catch` so extraction errors never break chat responses.
+
+#### 4. SSE Streaming & Node Filtering ([`backend/src/controllers/chat.controller.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/controllers/chat.controller.ts))
+Because `saveMemoryNode` also calls an LLM inside the graph, the controller ensures both `ensureCheckpointerSetup()` and `ensureStoreSetup()` have completed, passes both IDs in `configurable`, and filters streamed chunks to `chatNode` only:
+
+```typescript
+await Promise.all([ensureCheckpointerSetup(), ensureStoreSetup()]);
+
+const eventStream = await chatGraph.stream(
+  { messages: [new HumanMessage(prompt.trim())] },
+  {
+    configurable: { thread_id: conversation.id, user_id: userId },
+    streamMode: 'messages',
+  }
+);
+
+for await (const [messageChunk, metadata] of eventStream) {
+  if (metadata?.langgraph_node !== 'chatNode') continue;
+  const delta = typeof messageChunk.content === 'string' ? messageChunk.content : '';
+  if (delta) {
+    fullAssistantResponse += delta;
+    res.write(`data: ${JSON.stringify({ content: delta })}\n\n`);
+  }
+}
+```
+
+---
+
+## 🗄️ Prisma UI Schema ([`backend/prisma/schema.prisma`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/prisma/schema.prisma))
+
+Alongside LangGraph's `checkpoints` and `store` tables, Prisma manages the user-facing `Conversation` and `Message` tables (decoupled from Legal Cases) for sidebar history, titles, and `/chatbot/[id]` reloading:
 
 ```prisma
 model Conversation {
@@ -71,159 +164,6 @@ model Message {
 }
 ```
 
-> **Key Architectural Decision:**  
-> The `summary` column on `Conversation` stores the running compressed summary for that exact session. As dialogue exceeds the buffer, older messages are summarized and stored here, surviving server restarts and multiple user sessions.
-
----
-
-## 🧠 PostgreSQL-Backed Summary Buffer Memory
-
-### The Three-Tier Memory Architecture
-
-```text
-┌────────────────────────────────────────────────────────────────────────┐
-│ 1. PERMANENT USER FACTS (Zero-Loss Store)                              │
-│    - Extracted personal entities: e.g. "User's Name: Navneet"          │
-│    - Always included in system prompt, never dropped by summarizer     │
-├────────────────────────────────────────────────────────────────────────┤
-│ 2. ROLLING CONVERSATION SUMMARY (Persisted in Postgres DB)             │
-│    - Stored in `Conversation.summary` (@db.Text)                       │
-│    - Background LLM compaction of evicted turns older than buffer      │
-│    - Structured: USER FACTS + TOPICS DISCUSSED                         │
-├────────────────────────────────────────────────────────────────────────┤
-│ 3. ACTIVE SLIDING WINDOW BUFFER (Last 6 Raw Messages from Postgres)   │
-│    - Last 6 messages verbatim from the `Message` table                │
-│    - Retains exact code blocks, syntax, and immediate turn context     │
-└────────────────────────────────────────────────────────────────────────┘
-```
-
----
-
-### How Summarization Works in Our Codebase
-
-Every turn in [`chatHandler`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/controllers/chat.controller.ts) follows this exact memory lifecycle:
-
-```mermaid
-flowchart TD
-    A["User sends prompt"] --> B["Save User Message to Postgres (prisma.message.create)"]
-    B --> C["Fetch all messages for Conversation"]
-    C --> D{"Total messages > 6 (BUFFER_THRESHOLD)?"}
-    D -- "No" --> E["Keep all messages in active raw buffer"]
-    D -- "Yes" --> F["Slice oldest messages to condense"]
-    F --> G["Slice last 6 messages as active raw buffer"]
-    F --> H["Call Groq LLM: updateSummaryWithEvictedMessages()"]
-    H --> I["Update Conversation.summary in Neon Postgres"]
-    E --> J["Inject System Prompt + User Facts + Summary"]
-    I --> J
-    G --> J
-    J --> K["Stream Assistant Response to Frontend"]
-    K --> L["Save Assistant Message to Postgres"]
-```
-
-#### 1. Eviction and Condensation Logic ([`backend/src/controllers/chat.controller.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/controllers/chat.controller.ts#L85-L115))
-
-```typescript
-const BUFFER_THRESHOLD = 6;
-const allHistory = [...conversation.messages, userMessage];
-let currentSummary = conversation.summary;
-let recentMessages;
-
-if (allHistory.length > BUFFER_THRESHOLD) {
-  // Evict older turns beyond the 6 most recent
-  const messagesToCondense = allHistory.slice(0, allHistory.length - BUFFER_THRESHOLD);
-  recentMessages = allHistory.slice(-BUFFER_THRESHOLD).map((m) => ({
-    role: m.role as 'user' | 'assistant' | 'system',
-    content: m.content,
-  }));
-
-  // Update rolling summary in background and persist to PostgreSQL
-  try {
-    currentSummary = await updateSummaryWithEvictedMessages(currentSummary, messagesToCondense);
-    await prisma.conversation.update({
-      where: { id: conversation.id },
-      data: { summary: currentSummary },
-    });
-  } catch (sumErr) {
-    console.error('Failed to update summary in background:', sumErr);
-  }
-} else {
-  recentMessages = allHistory.map((m) => ({
-    role: m.role as 'user' | 'assistant' | 'system',
-    content: m.content,
-  }));
-}
-```
-
-#### 2. The Summarization Prompt Engine ([`backend/src/utils/memory.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/utils/memory.ts#L43-L88))
-
-When messages are evicted, Groq is called with a specialized condensation prompt at a low temperature (`0.2`):
-
-```typescript
-export async function updateSummaryWithEvictedMessages(
-  existingSummary: string | null | undefined,
-  messagesToEvict: Array<{ role: string; content: string }>
-): Promise<string> {
-  const evictionText = messagesToEvict
-    .map((msg) => `${msg.role.toUpperCase()}: ${msg.content}`)
-    .join('\n');
-
-  const summarizerPrompt = `You are a memory condensation engine for an AI assistant.
-Your task is to update the existing conversation summary by merging the newly evicted conversation turns.
-
-Rules:
-1. Retain all user personal facts, names, goals, and key details. NEVER drop the user's name if present.
-2. Summarize key topics discussed in 2 to 3 concise sentences.
-3. Structure your response clearly:
-USER FACTS: (e.g., Name: [Name], Goals: [Goals], etc.)
-TOPICS DISCUSSED: (Summary of dialogue)
-
-EXISTING SUMMARY:
-${existingSummary || 'None'}
-
-NEW CONVERSATION TURNS:
-${evictionText}
-
-UPDATED SUMMARY:`;
-
-  const response = await openai.chat.completions.create({
-    model: 'openai/gpt-oss-120b',
-    messages: [{ role: 'user', content: summarizerPrompt }],
-    temperature: 0.2,
-    max_tokens: 300,
-    stream: false,
-  });
-
-  return response.choices[0]?.message?.content?.trim() || existingSummary || '';
-}
-```
-
-#### 3. Augmented Prompt Construction ([`backend/src/utils/memory.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/utils/memory.ts#L93-L116))
-
-Before generating the assistant's reply, the system prompt dynamically injects:
-1. The base Casefy persona (`CASEFY_SYSTEM_PROMPT`).
-2. Permanent User Facts (e.g., Name extracted from text or authenticated profile).
-3. The persisted `Conversation.summary`.
-
-```typescript
-export function getAugmentedSystemPrompt(
-  baseSystemPrompt: string,
-  summary?: string | null,
-  userName?: string | null
-): string {
-  const sections: string[] = [baseSystemPrompt];
-
-  if (userName) {
-    sections.push(`[PERMANENT USER FACTS]\n- User's Name: ${userName}`);
-  }
-
-  if (summary && summary.trim()) {
-    sections.push(`[PRIOR CONVERSATION SUMMARY]\n${summary.trim()}`);
-  }
-
-  return sections.join('\n\n');
-}
-```
-
 ---
 
 ## 🔌 API Endpoints ([`backend/src/routes/chat.routes.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/routes/chat.routes.ts))
@@ -232,7 +172,7 @@ All endpoints require JWT session authentication (`withCredentials: true`):
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/chat` | Send a message. Handles dynamic title generation, memory condensation, DB storage, and real-time SSE streaming. |
+| `POST` | `/api/chat` | Streams AI response via LangGraph SSE (`PostgresSaver` + `PostgresStore`) and persists UI messages to PostgreSQL. |
 | `GET` | `/api/chat/conversations` | List all conversations for the authenticated user, ordered by `updatedAt DESC`. |
 | `GET` | `/api/chat/conversations/:id` | Fetch a single conversation along with its chronological messages. |
 | `PATCH` | `/api/chat/conversations/:id` | Rename a conversation title. |
@@ -242,35 +182,21 @@ All endpoints require JWT session authentication (`withCredentials: true`):
 
 ## 💻 Frontend UX & Caching Architecture
 
-### 1. In-Memory Caching Across Sidebar Tabs
-To prevent repeated database queries whenever a user clicks between sidebar tabs (e.g., Dashboard $\rightarrow$ AI Chatbot $\rightarrow$ Evidence), the conversation list is elevated to [`AppContext.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/context/AppContext.tsx):
-- **First Load:** Fetched once from `/api/chat/conversations` and stored in React state.
-- **Tab Switching:** Read directly from memory with **0 network requests** and **0 latency**.
-- **Sync on Updates:** Sending a message or deleting a conversation dispatches a `chat-updated` event that refreshes the cached list in the background.
-
-### 2. URL Dynamic Routing
-- Navigation uses clean Next.js App Router paths: `http://localhost:3000/chatbot/[id]`.
-- Direct URL loads (e.g., bookmarking or page refreshes) fetch the specific conversation from PostgreSQL and display skeleton loaders while hydrating.
-
-### 3. Persistent Sidebar Dropdown State
-- The open/closed state of the History section in the sidebar is saved in `AppContext` and backed by `localStorage` (`casefy_sidebar_history_open`).
-- When closed, it stays closed when navigating between tabs and will never pop open automatically.
+1. **In-Memory Caching Across Sidebar Tabs ([`AppContext.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/context/AppContext.tsx)):**
+   - Conversation history is fetched once and cached in React state so switching between Dashboard, AI Chatbot, Upload Case, and Evidence triggers **0** extra network requests.
+   - Sending a message or deleting a chat dispatches a `chat-updated` event to refresh the cache.
+2. **URL Dynamic Routing:**
+   - Clean routes (`/chatbot/[id]`) with skeleton loaders ([`AIChatbot.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/components/AIChatbot.tsx)) while hydrating on hard refresh.
+3. **Persistent Sidebar Dropdown State:**
+   - The History dropdown's open/closed state is stored in `AppContext` + `localStorage` (`casefy_sidebar_history_open`) so it never pops open unexpectedly during navigation.
 
 ---
 
-## 📊 Summary of What's Completed vs Next
+## 📊 Next Upcoming Topics
 
-### ✅ Completed:
-1. **Streaming & Persona:** Groq `openai/gpt-oss-120b`, real-time SSE chunks, Markdown with code copy.
-2. **PostgreSQL Persistence:** Neon PostgreSQL `Conversation` and `Message` models via Prisma.
-3. **Database-Backed Summary Buffer Memory:** 6-message sliding window, automatic LLM condensation saved in `Conversation.summary`, and permanent user facts.
-4. **Full UI Integration:** Dynamic routes (`/chatbot/[id]`), in-memory tab caching, message skeletons, and history sidebar.
-
-### ⏳ Next Upcoming Topics:
-1. **Context Window & Token Management:** Calculating token consumption and handling model token limits gracefully.
-2. **Autonomous Tool Calling:**
+1. **Context Window & Token Management:** Counting tokens for `openai/gpt-oss-120b` (131K context window / 8,000 TPM Groq Free Tier budget) and trimming/compacting `state.messages` before calling Groq.
+2. **Autonomous Tool Calling (`ToolNode` & ReAct Loop):**
    - 🔍 **Real-Time Web Search Tool**
    - 📊 **PowerPoint Presentation Generator Tool**
    - 🎨 **Image Generation Tool**
-   - **ReAct Agentic Execution Loop**
 3. **Production Hardening:** Zod validation, rate-limit retry mechanisms, and fallback providers.

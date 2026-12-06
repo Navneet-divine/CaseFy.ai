@@ -2,8 +2,9 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import axios from "axios";
+import { toast } from "sonner";
 import {
   FileText,
   LayoutDashboard,
@@ -17,12 +18,25 @@ import {
   Globe,
   HelpCircle,
   MoreVertical,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
   ChevronRight,
   ChevronDown,
 } from "lucide-react";
 
 import { useApp } from "@/context/AppContext";
 import { useAuth } from "@/context/AuthContext";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -55,6 +69,51 @@ import {
 } from "@/components/ui/sidebar";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001/api";
+
+function SlidingTitle({ text }: { text: string }) {
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const textRef = React.useRef<HTMLSpanElement>(null);
+  const [overflowPx, setOverflowPx] = React.useState(0);
+  const [isHovered, setIsHovered] = React.useState(false);
+
+  const handleMouseEnter = () => {
+    const container = containerRef.current;
+    const textEl = textRef.current;
+    if (container && textEl) {
+      const diff = textEl.scrollWidth - container.clientWidth;
+      setOverflowPx(diff > 2 ? diff + 6 : 0);
+    }
+    setIsHovered(true);
+  };
+
+  const handleMouseLeave = () => {
+    setIsHovered(false);
+  };
+
+  const shouldSlide = isHovered && overflowPx > 0;
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      className="w-full overflow-hidden whitespace-nowrap"
+    >
+      <span
+        ref={textRef}
+        className={shouldSlide ? "inline-block whitespace-nowrap" : "block truncate"}
+        style={{
+          transform: shouldSlide ? `translateX(-${overflowPx}px)` : "translateX(0px)",
+          transition: shouldSlide
+            ? `transform ${Math.max(1.2, overflowPx / 45)}s linear 0.15s`
+            : "transform 0.25s ease-out",
+        }}
+      >
+        {text}
+      </span>
+    </div>
+  );
+}
 
 const NAV_ITEMS = [
   {
@@ -91,11 +150,16 @@ const NAV_ITEMS = [
 
 export function AppSidebar(props: React.ComponentProps<typeof ShadcnSidebar>) {
   const pathname = usePathname();
-  const { logout, conversations, fetchConversations, isHistoryOpen, setIsHistoryOpen } = useApp();
+  const router = useRouter();
+  const { logout, conversations, fetchConversations, setConversations, isHistoryOpen, setIsHistoryOpen } = useApp();
   const { user, logout: authLogout } = useAuth();
   const { isMobile } = useSidebar();
   const [isLoggingOut, setIsLoggingOut] = React.useState(false);
   const [currentChatId, setCurrentChatId] = React.useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = React.useState<{ id: string; title: string } | null>(null);
+  const [renameInput, setRenameInput] = React.useState("");
+  const [isRenaming, setIsRenaming] = React.useState(false);
+  const [deletingId, setDeletingId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     fetchConversations();
@@ -112,6 +176,61 @@ export function AppSidebar(props: React.ComponentProps<typeof ShadcnSidebar>) {
   }, [pathname]);
 
   const displayName = user?.fullName || "Navneet Kushwaha";
+
+  const handleOpenRename = (conv: { id: string; title: string }) => {
+    setRenameTarget(conv);
+    setRenameInput(conv.title || "");
+  };
+
+  const handleRenameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameTarget) return;
+    const trimmed = renameInput.trim();
+    if (!trimmed) {
+      toast.error("Title cannot be empty");
+      return;
+    }
+
+    try {
+      setIsRenaming(true);
+      await axios.patch(
+        `${API_URL}/chat/conversations/${renameTarget.id}`,
+        { title: trimmed },
+        { withCredentials: true }
+      );
+      setConversations((prev) =>
+        prev.map((c) => (c.id === renameTarget.id ? { ...c, title: trimmed } : c))
+      );
+      toast.success("Conversation renamed");
+      setRenameTarget(null);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to rename conversation");
+    } finally {
+      setIsRenaming(false);
+    }
+  };
+
+  const handleDeleteConversation = async (convId: string) => {
+    try {
+      setDeletingId(convId);
+      await axios.delete(`${API_URL}/chat/conversations/${convId}`, {
+        withCredentials: true,
+      });
+      setConversations((prev) => prev.filter((c) => c.id !== convId));
+      toast.success("Conversation deleted");
+
+      const isViewingDeleted =
+        pathname === `/chatbot/${convId}` ||
+        (pathname === "/chatbot" && currentChatId === convId);
+      if (isViewingDeleted) {
+        router.push("/chatbot");
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to delete conversation");
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const handleLogout = async () => {
     try {
@@ -207,7 +326,7 @@ export function AppSidebar(props: React.ComponentProps<typeof ShadcnSidebar>) {
                   </CollapsibleTrigger>
 
                   <CollapsibleContent>
-                    <SidebarMenuSub className="border-sidebar-border/60">
+                    <SidebarMenuSub className="border-sidebar-border/60 ml-3.5 mr-0 pl-2.5 pr-0">
                       {conversations.length === 0 ? (
                         <SidebarMenuSubItem>
                           <span className="text-xs text-muted-foreground/60 px-2 py-1.5 block">
@@ -221,22 +340,62 @@ export function AppSidebar(props: React.ComponentProps<typeof ShadcnSidebar>) {
                             (pathname === "/chatbot" && currentChatId === conv.id);
 
                           return (
-                            <SidebarMenuSubItem key={conv.id}>
+                            <SidebarMenuSubItem key={conv.id} className="group/item relative flex items-center">
                               <SidebarMenuSubButton
                                 asChild
                                 isActive={isConvActive}
-                                className="text-xs font-normal hover:text-foreground transition-colors"
+                                className="w-full pr-7 text-xs font-normal hover:text-foreground transition-colors"
                               >
                                 <Link
                                   href={`/chatbot/${conv.id}`}
                                   title={conv.title}
-                                  className="truncate"
+                                  className="w-full overflow-hidden"
                                 >
-                                  <span className="truncate">
-                                    {conv.title || "Untitled Chat"}
-                                  </span>
+                                  <SlidingTitle text={conv.title || "Untitled Chat"} />
                                 </Link>
                               </SidebarMenuSubButton>
+
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <button
+                                    type="button"
+                                    aria-label="Conversation options"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="absolute right-1 top-1/2 -translate-y-1/2 flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground opacity-70 transition-colors hover:bg-sidebar-accent hover:text-foreground hover:opacity-100 data-[state=open]:opacity-100"
+                                  >
+                                    <MoreHorizontal className="size-3.5" />
+                                  </button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent
+                                  side={isMobile ? "bottom" : "right"}
+                                  align="start"
+                                  className="w-40 rounded-lg shadow-lg"
+                                >
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      handleOpenRename({
+                                        id: conv.id,
+                                        title: conv.title || "Untitled Chat",
+                                      })
+                                    }
+                                    className="cursor-pointer gap-2 text-xs"
+                                  >
+                                    <Pencil className="size-3.5" />
+                                    <span>Rename</span>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                    disabled={deletingId === conv.id}
+                                    onClick={() => handleDeleteConversation(conv.id)}
+                                    className="cursor-pointer gap-2 text-xs text-destructive focus:bg-destructive/10 focus:text-destructive"
+                                  >
+                                    <Trash2 className="size-3.5" />
+                                    <span>
+                                      {deletingId === conv.id ? "Deleting..." : "Delete"}
+                                    </span>
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
                             </SidebarMenuSubItem>
                           );
                         })
@@ -328,6 +487,47 @@ export function AppSidebar(props: React.ComponentProps<typeof ShadcnSidebar>) {
 
       {/* Collapsible Rail Handle */}
       <SidebarRail />
+
+      {/* Rename Conversation Dialog */}
+      <Dialog
+        open={Boolean(renameTarget)}
+        onOpenChange={(open) => {
+          if (!open) setRenameTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-[400px]">
+          <form onSubmit={handleRenameSubmit}>
+            <DialogHeader>
+              <DialogTitle>Rename Conversation</DialogTitle>
+              <DialogDescription>
+                Enter a new title for this chat session.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="py-4">
+              <Input
+                value={renameInput}
+                onChange={(e) => setRenameInput(e.target.value)}
+                placeholder="Conversation title"
+                autoFocus
+                disabled={isRenaming}
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setRenameTarget(null)}
+                disabled={isRenaming}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isRenaming || !renameInput.trim()}>
+                {isRenaming ? "Saving..." : "Save"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </ShadcnSidebar>
   );
 }
