@@ -89,6 +89,7 @@ model Conversation {
   id        String    @id @default(uuid())
   title     String    @default("New Chat")
   summary   String?   @db.Text
+  isPinned  Boolean   @default(false)
   userId    String
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   messages  Message[]
@@ -97,6 +98,7 @@ model Conversation {
   updatedAt DateTime  @updatedAt
 
   @@index([userId])
+  @@index([isPinned])
   @@index([updatedAt])
 }
 

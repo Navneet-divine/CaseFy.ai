@@ -115,3 +115,4 @@ npm run dev
 - **AI Agents & Tools:** Attach `ToolNode` and ReAct agent loops (Web Search, PPT generation, Case RAG tools).
 
 For detailed chatbot architecture notes, see [chatbot.md](file:///Users/navneetkushwaha/Developers/CaseFy.ai/chatbot.md).
+

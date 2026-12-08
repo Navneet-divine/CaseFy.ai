@@ -13,7 +13,7 @@ Welcome to the development log and architecture guide for the **AI Chatbot** in 
 | ✅ | **3. PostgreSQL Session Persistence & History** | Storing conversations and messages in Neon PostgreSQL via Prisma. Full CRUD (list, fetch, rename, delete) and clean dynamic routes (`/chatbot/[id]`). |
 | ✅ | **4. In-Memory Client Caching & UX State** | React `AppContext` caching for zero-network tab switching, skeleton loaders, and collapsible sidebar state persistence via `localStorage`. |
 | ✅ | **5. LangGraph Short-Term & Long-Term Memory** | **Short-Term:** `PostgresSaver` checkpointer (`thread_id = conversation.id`). **Long-Term:** `PostgresStore` (`["memories", userId]`) with `loadMemoryNode` $\rightarrow$ `chatNode` $\rightarrow$ `saveMemoryNode`. |
-| ⏳ | **6. Context Window Boundaries & Token Exceed Limits** | Token calculations for `openai/gpt-oss-120b`, overflow detection, automatic message trimming/compaction, and rate-limit safety. |
+| ✅ | **6. Context Window Boundaries & Token Exceed Limits** | Multi-model `MODEL_REGISTRY`, `js-tiktoken` token counting, automatic message trimming (`trimMessagesToBudget`), single-prompt overflow guard, and `429`/`413` rate-limit handling. |
 | ⏳ | **7. Real-Time Tools & Agentic ReAct Loop** | `ToolNode` + conditional edges for Web Search, PPT generation, Image generation, and Case RAG tools. |
 | ⏳ | **8. Production Hardening** | Input guardrails, Zod schema validation, rate-limit retries, and fallback handling. |
 
@@ -22,25 +22,29 @@ Welcome to the development log and architecture guide for the **AI Chatbot** in 
 ## ⚡ Tech Stack & Architecture
 
 - **LLM Provider:** [Groq Cloud](https://console.groq.com/) (Free Tier, ultra-fast inference).
-- **Active Model:** `openai/gpt-oss-120b` (via `@langchain/groq` `ChatGroq`).
+- **Selectable Models ([`backend/src/ai/models.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/models.ts)):** `openai/gpt-oss-120b` (default), `openai/gpt-oss-20b`, `qwen/qwen3.8-27b` (via `@langchain/groq` `ChatGroq`).
 - **AI Orchestration:** [LangGraph.js](https://langchain-ai.github.io/langgraphjs/) (`@langchain/langgraph`, `@langchain/langgraph-checkpoint-postgres`).
+- **Token Counting:** `js-tiktoken` (`o200k_base`, `cl100k_base`, plus `approx` fallback).
 - **Database & ORM:** Neon PostgreSQL + Prisma ORM (UI history) + `pg` (`PostgresSaver` & `PostgresStore`).
 - **Backend Folder Structure (`backend/src/`):**
   ```text
   backend/src/
   ├── ai/
-  │   ├── llm.ts                     # Streaming `llm` + non-streaming `extractorLlm`
+  │   ├── models.ts                  # `MODEL_REGISTRY`, `getModelConfig()`, `getChatModel()`
+  │   ├── llm.ts                     # Non-streaming `extractorLlm` for memory extraction
   │   ├── state.ts                   # `ChatStateAnnotation` (messages + longTermMemories)
   │   ├── graph.ts                   # Compiled `chatGraph` ({ checkpointer, store })
   │   ├── memory/
   │   │   ├── checkpointer.ts        # Short-Term Memory: PostgresSaver (`thread_id`)
   │   │   └── store.ts               # Long-Term Memory: PostgresStore (`["memories", userId]`)
-  │   └── nodes/
-  │       ├── loadMemory.node.ts     # Loads user facts from PostgresStore
-  │       ├── chat.node.ts           # Injects Long-Term Memory + calls ChatGroq
-  │       └── saveMemory.node.ts     # Extracts & saves new user facts via extractorLlm
+  │   ├── nodes/
+  │   │   ├── loadMemory.node.ts     # Loads user facts from PostgresStore
+  │   │   ├── chat.node.ts           # Trims history to model budget + invokes selected ChatGroq
+  │   │   └── saveMemory.node.ts     # Extracts & saves new user facts via extractorLlm
+  │   └── utils/
+  │       └── tokens.ts              # `countTextTokens()`, `trimMessagesToBudget()`
   ├── controllers/
-  │   └── chat.controller.ts         # Auth, Prisma UI persistence, LangGraph SSE streaming
+  │   └── chat.controller.ts         # Auth, overflow guard, Prisma UI, LangGraph SSE streaming
   ├── routes/
   │   └── chat.routes.ts             # Mounted at `/api/chat` (protected by `isAuthenticated`)
   ├── utils/
@@ -96,17 +100,18 @@ export const ChatStateAnnotation = Annotation.Root({
 });
 ```
 
-#### 2. Two `ChatGroq` Models ([`backend/src/ai/llm.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/llm.ts))
-- **`llm`** (`streaming: true`, `temperature: 0.7`, `maxTokens: 2048`): Powers `chatNode` for real-time user replies.
-- **`extractorLlm`** (`streaming: false`, `temperature: 0`, `maxTokens: 300`): Powers `saveMemoryNode` for deterministic JSON fact extraction.
+#### 2. Multi-Model Registry & Token Guard ([`models.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/models.ts) & [`tokens.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/utils/tokens.ts))
+- **`MODEL_REGISTRY`:** Central configuration defining each model's `contextWindow` (`131_072`), safe `maxInputTokens` (`5_500` to stay under Groq Free Tier `8,000` TPM), `maxOutputTokens` (`2_048`), and `tokenizer` (`o200k_base` / `cl100k_base`).
+- **`trimMessagesToBudget()`:** Uses `js-tiktoken` to count `SystemMessage` tokens first, then packs thread history **newest $\rightarrow$ oldest** inside the selected model's `maxInputTokens`.
+- **Single-Prompt Overflow Guard:** In [`chat.controller.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/controllers/chat.controller.ts), prompts exceeding `85%` of `maxInputTokens` are rejected cleanly with `400` before calling Groq, and `404` / `413` / `429` provider errors are mapped to friendly messages.
 
 #### 3. Graph Nodes
 - **[`loadMemoryNode`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/nodes/loadMemory.node.ts):** Queries `config.store.search(['memories', userId], { limit: 25 })` and populates `state.longTermMemories`.
-- **[`chatNode`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/nodes/chat.node.ts):** Appends `[LONG-TERM USER MEMORY]` to `CASEFY_SYSTEM_PROMPT` when facts exist, then invokes `llm` with `[SystemMessage, ...state.messages]`.
-- **[`saveMemoryNode`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/nodes/saveMemory.node.ts):** Compares the latest `HumanMessage` against `state.longTermMemories` via `extractorLlm` to extract up to 5 **new** durable facts as a JSON array and persists them with `store.put(...)`. Wrapped in `try/catch` so extraction errors never break chat responses.
+- **[`chatNode`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/nodes/chat.node.ts):** Resolves `model_id` from `config.configurable`, appends `[LONG-TERM USER MEMORY]` to `CASEFY_SYSTEM_PROMPT`, trims `state.messages` via `trimMessagesToBudget()`, and invokes `getChatModel(modelConfig)`.
+- **[`saveMemoryNode`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/nodes/saveMemory.node.ts):** Compares the latest `HumanMessage` against `state.longTermMemories` via `extractorLlm` ([`llm.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/llm.ts)) to extract up to 5 **new** durable facts as a JSON array and persists them with `store.put(...)`.
 
 #### 4. SSE Streaming & Node Filtering ([`backend/src/controllers/chat.controller.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/controllers/chat.controller.ts))
-Because `saveMemoryNode` also calls an LLM inside the graph, the controller ensures both `ensureCheckpointerSetup()` and `ensureStoreSetup()` have completed, passes both IDs in `configurable`, and filters streamed chunks to `chatNode` only:
+Because `saveMemoryNode` also calls an LLM inside the graph, the controller ensures both `ensureCheckpointerSetup()` and `ensureStoreSetup()` have completed, passes `thread_id`, `user_id`, and `model_id` in `configurable`, and filters streamed chunks to `chatNode` only:
 
 ```typescript
 await Promise.all([ensureCheckpointerSetup(), ensureStoreSetup()]);
@@ -114,7 +119,7 @@ await Promise.all([ensureCheckpointerSetup(), ensureStoreSetup()]);
 const eventStream = await chatGraph.stream(
   { messages: [new HumanMessage(prompt.trim())] },
   {
-    configurable: { thread_id: conversation.id, user_id: userId },
+    configurable: { thread_id: conversation.id, user_id: userId, model_id: modelConfig.id },
     streamMode: 'messages',
   }
 );
@@ -172,7 +177,8 @@ All endpoints require JWT session authentication (`withCredentials: true`):
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/chat` | Streams AI response via LangGraph SSE (`PostgresSaver` + `PostgresStore`) and persists UI messages to PostgreSQL. |
+| `POST` | `/api/chat` | Streams AI response via LangGraph SSE (`PostgresSaver` + `PostgresStore`, per-model token guard) and persists UI messages to PostgreSQL. |
+| `GET` | `/api/chat/models` | Lists available AI models and their context window / input token limits from `MODEL_REGISTRY`. |
 | `GET` | `/api/chat/conversations` | List all conversations for the authenticated user, ordered by `updatedAt DESC`. |
 | `GET` | `/api/chat/conversations/:id` | Fetch a single conversation along with its chronological messages. |
 | `PATCH` | `/api/chat/conversations/:id` | Rename a conversation title. |
@@ -187,16 +193,18 @@ All endpoints require JWT session authentication (`withCredentials: true`):
    - Sending a message or deleting a chat dispatches a `chat-updated` event to refresh the cache.
 2. **URL Dynamic Routing:**
    - Clean routes (`/chatbot/[id]`) with skeleton loaders ([`AIChatbot.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/components/AIChatbot.tsx)) while hydrating on hard refresh.
-3. **Persistent Sidebar Dropdown State:**
+3. **Sidebar History Controls & UX ([`Sidebar.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/components/Sidebar.tsx)):**
    - The History dropdown's open/closed state is stored in `AppContext` + `localStorage` (`casefy_sidebar_history_open`) so it never pops open unexpectedly during navigation.
+   - Always-visible three-dot (`MoreHorizontal`) shadcn `DropdownMenu` on each history item for **Rename** (shadcn `Dialog`) and **Delete**, plus auto-sliding full-title reveal on hover (`SlidingTitle`).
+4. **Model Selector, Token Counter & Message Copy ([`AIChatbot.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/components/AIChatbot.tsx)):**
+   - Shadcn `Select` model dropdown inside the chat input bar synced with `GET /api/chat/models`, live `~tokens / maxPromptTokens` indicator in the footer, and hover **Copy** buttons on both user and assistant bubbles.
 
 ---
 
 ## 📊 Next Upcoming Topics
 
-1. **Context Window & Token Management:** Counting tokens for `openai/gpt-oss-120b` (131K context window / 8,000 TPM Groq Free Tier budget) and trimming/compacting `state.messages` before calling Groq.
-2. **Autonomous Tool Calling (`ToolNode` & ReAct Loop):**
+1. **Autonomous Tool Calling (`ToolNode` & ReAct Loop):**
    - 🔍 **Real-Time Web Search Tool**
    - 📊 **PowerPoint Presentation Generator Tool**
    - 🎨 **Image Generation Tool**
-3. **Production Hardening:** Zod validation, rate-limit retry mechanisms, and fallback providers.
+2. **Production Hardening:** Zod validation, rate-limit retry mechanisms, and fallback providers.
