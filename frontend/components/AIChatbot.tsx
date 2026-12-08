@@ -17,6 +17,13 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Bot,
   User,
   Send,
@@ -33,6 +40,7 @@ import {
   Trash2,
   MessageSquare,
   Loader2,
+  Pencil,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "@/context/AppContext";
@@ -42,6 +50,7 @@ interface Message {
   role: "user" | "assistant" | "system";
   content: string;
   timestamp: string;
+  isError?: boolean;
 }
 
 interface ConversationItem {
@@ -53,6 +62,42 @@ interface ConversationItem {
     messages: number;
   };
 }
+
+interface ModelOption {
+  id: string;
+  label: string;
+  provider: string;
+  contextWindow: number;
+  maxInputTokens: number;
+  maxOutputTokens: number;
+}
+
+const DEFAULT_MODELS: ModelOption[] = [
+  {
+    id: "openai/gpt-oss-120b",
+    label: "GPT-OSS 120B (Groq)",
+    provider: "groq",
+    contextWindow: 131072,
+    maxInputTokens: 5500,
+    maxOutputTokens: 2048,
+  },
+  {
+    id: "openai/gpt-oss-20b",
+    label: "GPT-OSS 20B (Fast)",
+    provider: "groq",
+    contextWindow: 131072,
+    maxInputTokens: 5500,
+    maxOutputTokens: 2048,
+  },
+  {
+    id: "qwen/qwen3.8-27b",
+    label: "Qwen 3.8 27B (Groq)",
+    provider: "groq",
+    contextWindow: 131072,
+    maxInputTokens: 5500,
+    maxOutputTokens: 2048,
+  },
+];
 
 const rawApiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5001";
 const API_BASE = rawApiUrl.replace(/\/api\/?$/, "");
@@ -130,6 +175,29 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
   const [activeConversationTitle, setActiveConversationTitle] = useState<string | null>(null);
   const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
   const [isFetchingChat, setIsFetchingChat] = useState<boolean>(Boolean(targetConvId));
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<string>("");
+  const [models, setModels] = useState<ModelOption[]>(DEFAULT_MODELS);
+  const [selectedModelId, setSelectedModelId] = useState<string>(DEFAULT_MODELS[0].id);
+
+  useEffect(() => {
+    axios
+      .get(`${API_BASE}/api/chat/models`, { withCredentials: true })
+      .then((res) => {
+        if (Array.isArray(res.data?.models) && res.data.models.length > 0) {
+          setModels(res.data.models);
+        }
+      })
+      .catch(() => {
+        // Keep fallback DEFAULT_MODELS
+      });
+  }, []);
+
+  const selectedModel =
+    models.find((m) => m.id === selectedModelId) || models[0] || DEFAULT_MODELS[0];
+  const estimatedInputTokens = input.trim() ? Math.ceil(input.trim().length / 4) : 0;
+  const maxPromptTokens = Math.floor(selectedModel.maxInputTokens * 0.85);
+  const isPromptOverLimit = estimatedInputTokens > maxPromptTokens;
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -257,33 +325,58 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const handleSendMessage = async (customPrompt?: string) => {
-    const textToSend = (customPrompt || input).trim();
+  const handleStartEdit = (msg: Message) => {
+    setEditingMessageId(msg.id);
+    setEditDraft(msg.content);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingMessageId(null);
+    setEditDraft("");
+  };
+
+  const handleSaveEdit = async (msgId: string) => {
+    const trimmed = editDraft.trim();
+    if (!trimmed || isLoading) return;
+    await handleSendMessage(trimmed, msgId);
+  };
+
+  const handleSendMessage = async (customPrompt?: string, editMessageId?: string) => {
+    const textToSend = (customPrompt ?? input).trim();
     if (!textToSend || isLoading) return;
 
+    const optimisticUserId = editMessageId || Date.now().toString();
     const userMessage: Message = {
-      id: Date.now().toString(),
+      id: optimisticUserId,
       role: "user",
       content: textToSend,
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
     };
 
-    setMessages((prev) => [...prev, userMessage]);
-    setInput("");
+    const assistantMessageId = (Date.now() + 1).toString();
+    const initialAssistantMessage: Message = {
+      id: assistantMessageId,
+      role: "assistant",
+      content: "",
+      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+    };
+
+    if (editMessageId) {
+      setMessages((prev) => {
+        const idx = prev.findIndex((m) => m.id === editMessageId);
+        const prefix = idx >= 0 ? prev.slice(0, idx) : prev;
+        return [...prefix, userMessage, initialAssistantMessage];
+      });
+      setEditingMessageId(null);
+      setEditDraft("");
+    } else {
+      setMessages((prev) => [...prev, userMessage, initialAssistantMessage]);
+      setInput("");
+    }
+
     setIsLoading(true);
 
-    const assistantMessageId = (Date.now() + 1).toString();
-
     try {
-      // Create initial empty assistant message to receive real-time stream
-      const initialAssistantMessage: Message = {
-        id: assistantMessageId,
-        role: "assistant",
-        content: "",
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      };
-      setMessages((prev) => [...prev, initialAssistantMessage]);
-
       const response = await fetch(`${API_BASE}/api/chat`, {
         method: "POST",
         headers: {
@@ -292,13 +385,19 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
         body: JSON.stringify({
           prompt: textToSend,
           conversationId: activeConversationId || undefined,
+          modelId: selectedModelId,
+          editMessageId: editMessageId || undefined,
         }),
         credentials: "include",
       });
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => null);
-        throw new Error(errorData?.error || `Request failed with status ${response.status}`);
+        const fallbackMsg =
+          response.status === 413
+            ? "Your prompt is too long. Please shorten it or split it into smaller parts."
+            : `Request failed with status ${response.status}`;
+        throw new Error(errorData?.error || fallbackMsg);
       }
 
       const reader = response.body?.getReader();
@@ -331,12 +430,19 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
           try {
             const parsed = JSON.parse(dataContent);
 
-            // Handle metadata sent at the start of stream (conversationId & title)
+            // Handle metadata sent at the start of stream (conversationId, title, userMessageId)
             if (parsed.type === "meta" && parsed.conversationId) {
               loadedIdRef.current = parsed.conversationId;
               setActiveConversationId(parsed.conversationId);
               if (parsed.title) {
                 setActiveConversationTitle(parsed.title);
+              }
+              if (parsed.userMessageId) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === optimisticUserId ? { ...m, id: parsed.userMessageId } : m
+                  )
+                );
               }
               // Immediately sync the conversation ID to the URL path so refresh retains the conversation
               window.history.replaceState(null, "", `/chatbot/${parsed.conversationId}`);
@@ -373,7 +479,7 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
       setMessages((prev) =>
         prev.map((msg) =>
           msg.id === assistantMessageId
-            ? { ...msg, content: `⚠️ ${errorMsg}` }
+            ? { ...msg, content: `⚠️ ${errorMsg}`, isError: true }
             : msg
         )
       );
@@ -655,16 +761,63 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
                   )}
 
                   <div
-                    className={`group relative max-w-[85%] md:max-w-[75%] rounded-2xl px-4 py-3 shadow-xs ${
+                    className={`group relative min-w-0 max-w-[85%] md:max-w-[75%] rounded-2xl px-4 py-3 shadow-xs ${
                       isUser
-                        ? "bg-primary text-primary-foreground rounded-br-none"
+                        ? editingMessageId === message.id
+                          ? "bg-card border border-border text-foreground rounded-br-none"
+                          : "bg-primary text-primary-foreground rounded-br-none"
+                        : message.isError
+                        ? "bg-red-500/10 border border-red-500/40 text-red-400 rounded-bl-none"
                         : "bg-card border border-border rounded-bl-none"
                     }`}
                   >
                     {isUser ? (
-                      <p className="text-sm whitespace-pre-wrap leading-relaxed">{message.content}</p>
+                      editingMessageId === message.id ? (
+                        <div className="space-y-2 min-w-[240px] sm:min-w-[340px]">
+                          <Textarea
+                            value={editDraft}
+                            onChange={(e) => setEditDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.shiftKey) {
+                                e.preventDefault();
+                                handleSaveEdit(message.id);
+                              } else if (e.key === "Escape") {
+                                handleCancelEdit();
+                              }
+                            }}
+                            rows={2}
+                            autoFocus
+                            className="resize-none bg-background/60 border-border text-foreground placeholder:text-muted-foreground text-sm focus-visible:ring-primary/40"
+                          />
+                          <div className="flex items-center justify-end gap-2 pt-1">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={handleCancelEdit}
+                              className="h-7 px-3 text-xs rounded-lg bg-secondary border-border text-foreground hover:bg-secondary/80 cursor-pointer"
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => handleSaveEdit(message.id)}
+                              disabled={!editDraft.trim() || isLoading}
+                              className="h-7 px-3 text-xs rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 font-medium gap-1.5 shadow-xs cursor-pointer disabled:opacity-40"
+                            >
+                              <Send className="w-3 h-3" />
+                              <span>Send</span>
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-sm whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+                          {message.content}
+                        </p>
+                      )
                     ) : (
-                      <div className="space-y-2">
+                      <div className="space-y-2 min-w-0 break-words [overflow-wrap:anywhere]">
                         {message.content ? (
                           <MarkdownRenderer content={message.content} />
                         ) : (
@@ -679,34 +832,46 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
 
                     <div
                       className={`flex items-center justify-between gap-4 mt-2 pt-1 border-t text-[10px] ${
-                        isUser
+                        isUser && editingMessageId !== message.id
                           ? "border-primary-foreground/20 text-primary-foreground/75"
                           : "border-border/20 text-muted-foreground/80"
                       }`}
                     >
                       <span>{message.timestamp}</span>
-                      {message.content && (
-                        <button
-                          type="button"
-                          onClick={() => handleCopy(message.id, message.content)}
-                          className={`opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 cursor-pointer ${
-                            isUser
-                              ? "hover:text-primary-foreground"
-                              : "hover:text-foreground"
-                          }`}
-                        >
-                          {copiedId === message.id ? (
-                            <>
-                              <Check className={`w-3 h-3 ${isUser ? "text-emerald-200" : "text-emerald-500"}`} />
-                              <span className={isUser ? "text-emerald-200" : "text-emerald-500"}>Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>Copy</span>
-                            </>
+                      {message.content && editingMessageId !== message.id && (
+                        <div className="flex items-center gap-2.5">
+                          {isUser && !isLoading && (
+                            <button
+                              type="button"
+                              onClick={() => handleStartEdit(message)}
+                              className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 cursor-pointer hover:text-primary-foreground"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
                           )}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(message.id, message.content)}
+                            className={`opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 cursor-pointer ${
+                              isUser
+                                ? "hover:text-primary-foreground"
+                                : "hover:text-foreground"
+                            }`}
+                          >
+                            {copiedId === message.id ? (
+                              <>
+                                <Check className={`w-3 h-3 ${isUser ? "text-emerald-200" : "text-emerald-500"}`} />
+                                <span className={isUser ? "text-emerald-200" : "text-emerald-500"}>Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>
@@ -737,7 +902,24 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
               rows={1}
               className="resize-none border-0 shadow-none focus-visible:ring-0 text-sm max-h-36 min-h-[44px] py-2.5 px-3 bg-transparent text-foreground placeholder:text-muted-foreground"
             />
-            <div className="flex items-center gap-1 px-2">
+            <div className="flex items-center gap-1.5 px-2 shrink-0">
+              <Select value={selectedModelId} onValueChange={setSelectedModelId}>
+                <SelectTrigger
+                  size="sm"
+                  className="h-8 text-xs w-auto max-w-[175px] border-0 bg-muted/50 hover:bg-muted rounded-xl px-2.5 shadow-none focus:ring-0"
+                  title="Select AI Model"
+                >
+                  <SelectValue placeholder="Select model" />
+                </SelectTrigger>
+                <SelectContent align="end">
+                  {models.map((model) => (
+                    <SelectItem key={model.id} value={model.id} className="text-xs">
+                      <span>{model.label}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
               <Button
                 size="icon"
                 onClick={() => handleSendMessage()}
@@ -753,8 +935,20 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
             </div>
           </div>
           <div className="flex items-center justify-between px-2 text-[11px] text-muted-foreground">
-            <span>Powered by Groq API • GPT-OSS 120B</span>
-            <span className="hidden sm:inline">Tools (Search, PPT, Image) coming next</span>
+            <span>
+              Powered by {selectedModel.label} • {Math.round(selectedModel.contextWindow / 1024)}K Context
+            </span>
+            <span
+              className={
+                isPromptOverLimit
+                  ? "text-destructive font-medium"
+                  : estimatedInputTokens > maxPromptTokens * 0.75
+                  ? "text-amber-500 font-medium"
+                  : ""
+              }
+            >
+              ~{estimatedInputTokens.toLocaleString()} / {maxPromptTokens.toLocaleString()} prompt tokens
+            </span>
           </div>
         </div>
       </footer>

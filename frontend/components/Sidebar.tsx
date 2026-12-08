@@ -21,6 +21,8 @@ import {
   MoreHorizontal,
   Pencil,
   Trash2,
+  Pin,
+  PinOff,
   ChevronRight,
   ChevronDown,
 } from "lucide-react";
@@ -210,6 +212,30 @@ export function AppSidebar(props: React.ComponentProps<typeof ShadcnSidebar>) {
     }
   };
 
+  const handleTogglePin = async (conv: { id: string; isPinned?: boolean }) => {
+    const nextPinned = !conv.isPinned;
+    try {
+      await axios.patch(
+        `${API_URL}/chat/conversations/${conv.id}/pin`,
+        { isPinned: nextPinned },
+        { withCredentials: true }
+      );
+      setConversations((prev) => {
+        const updated = prev.map((c) =>
+          c.id === conv.id ? { ...c, isPinned: nextPinned } : c
+        );
+        return updated.sort((a, b) => {
+          const pinDiff = Number(Boolean(b.isPinned)) - Number(Boolean(a.isPinned));
+          if (pinDiff !== 0) return pinDiff;
+          return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+        });
+      });
+      toast.success(nextPinned ? "Conversation pinned" : "Conversation unpinned");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to update pin status");
+    }
+  };
+
   const handleDeleteConversation = async (convId: string) => {
     try {
       setDeletingId(convId);
@@ -334,71 +360,118 @@ export function AppSidebar(props: React.ComponentProps<typeof ShadcnSidebar>) {
                           </span>
                         </SidebarMenuSubItem>
                       ) : (
-                        conversations.map((conv) => {
-                          const isConvActive =
-                            pathname === `/chatbot/${conv.id}` ||
-                            (pathname === "/chatbot" && currentChatId === conv.id);
+                        (() => {
+                          const pinnedConversations = conversations.filter((c) => c.isPinned);
+                          const recentConversations = conversations.filter((c) => !c.isPinned);
+
+                          const renderConversationItem = (conv: (typeof conversations)[number]) => {
+                            const isConvActive =
+                              pathname === `/chatbot/${conv.id}` ||
+                              (pathname === "/chatbot" && currentChatId === conv.id);
+
+                            return (
+                              <SidebarMenuSubItem key={conv.id} className="group/item relative flex items-center">
+                                <SidebarMenuSubButton
+                                  asChild
+                                  isActive={isConvActive}
+                                  className="w-full pr-7 text-xs font-normal hover:text-foreground transition-colors"
+                                >
+                                  <Link
+                                    href={`/chatbot/${conv.id}`}
+                                    title={conv.title}
+                                    className="w-full overflow-hidden flex items-center gap-1.5"
+                                  >
+                                    {conv.isPinned && (
+                                      <Pin className="size-3 shrink-0 text-primary" />
+                                    )}
+                                    <SlidingTitle text={conv.title || "Untitled Chat"} />
+                                  </Link>
+                                </SidebarMenuSubButton>
+
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <button
+                                      type="button"
+                                      aria-label="Conversation options"
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="absolute right-1 top-1/2 -translate-y-1/2 flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground opacity-70 transition-colors hover:bg-sidebar-accent hover:text-foreground hover:opacity-100 data-[state=open]:opacity-100"
+                                    >
+                                      <MoreHorizontal className="size-3.5" />
+                                    </button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent
+                                    side={isMobile ? "bottom" : "right"}
+                                    align="start"
+                                    className="w-40 rounded-lg shadow-lg"
+                                  >
+                                    <DropdownMenuItem
+                                      onClick={() => handleTogglePin(conv)}
+                                      className="cursor-pointer gap-2 text-xs"
+                                    >
+                                      {conv.isPinned ? (
+                                        <>
+                                          <PinOff className="size-3.5" />
+                                          <span>Unpin</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Pin className="size-3.5" />
+                                          <span>Pin</span>
+                                        </>
+                                      )}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onClick={() =>
+                                        handleOpenRename({
+                                          id: conv.id,
+                                          title: conv.title || "Untitled Chat",
+                                        })
+                                      }
+                                      className="cursor-pointer gap-2 text-xs"
+                                    >
+                                      <Pencil className="size-3.5" />
+                                      <span>Rename</span>
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      disabled={deletingId === conv.id}
+                                      onClick={() => handleDeleteConversation(conv.id)}
+                                      className="cursor-pointer gap-2 text-xs text-destructive focus:bg-destructive/10 focus:text-destructive"
+                                    >
+                                      <Trash2 className="size-3.5" />
+                                      <span>
+                                        {deletingId === conv.id ? "Deleting..." : "Delete"}
+                                      </span>
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </SidebarMenuSubItem>
+                            );
+                          };
 
                           return (
-                            <SidebarMenuSubItem key={conv.id} className="group/item relative flex items-center">
-                              <SidebarMenuSubButton
-                                asChild
-                                isActive={isConvActive}
-                                className="w-full pr-7 text-xs font-normal hover:text-foreground transition-colors"
-                              >
-                                <Link
-                                  href={`/chatbot/${conv.id}`}
-                                  title={conv.title}
-                                  className="w-full overflow-hidden"
-                                >
-                                  <SlidingTitle text={conv.title || "Untitled Chat"} />
-                                </Link>
-                              </SidebarMenuSubButton>
-
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <button
-                                    type="button"
-                                    aria-label="Conversation options"
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="absolute right-1 top-1/2 -translate-y-1/2 flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground opacity-70 transition-colors hover:bg-sidebar-accent hover:text-foreground hover:opacity-100 data-[state=open]:opacity-100"
-                                  >
-                                    <MoreHorizontal className="size-3.5" />
-                                  </button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent
-                                  side={isMobile ? "bottom" : "right"}
-                                  align="start"
-                                  className="w-40 rounded-lg shadow-lg"
-                                >
-                                  <DropdownMenuItem
-                                    onClick={() =>
-                                      handleOpenRename({
-                                        id: conv.id,
-                                        title: conv.title || "Untitled Chat",
-                                      })
-                                    }
-                                    className="cursor-pointer gap-2 text-xs"
-                                  >
-                                    <Pencil className="size-3.5" />
-                                    <span>Rename</span>
-                                  </DropdownMenuItem>
-                                  <DropdownMenuSeparator />
-                                  <DropdownMenuItem
-                                    disabled={deletingId === conv.id}
-                                    onClick={() => handleDeleteConversation(conv.id)}
-                                    className="cursor-pointer gap-2 text-xs text-destructive focus:bg-destructive/10 focus:text-destructive"
-                                  >
-                                    <Trash2 className="size-3.5" />
-                                    <span>
-                                      {deletingId === conv.id ? "Deleting..." : "Delete"}
-                                    </span>
-                                  </DropdownMenuItem>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </SidebarMenuSubItem>
+                            <>
+                              {pinnedConversations.length > 0 && (
+                                <>
+                                  <li className="px-2 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+                                    Pinned Chats
+                                  </li>
+                                  {pinnedConversations.map(renderConversationItem)}
+                                </>
+                              )}
+                              {recentConversations.length > 0 && (
+                                <>
+                                  {pinnedConversations.length > 0 && (
+                                    <li className="px-2 pt-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+                                      Recent
+                                    </li>
+                                  )}
+                                  {recentConversations.map(renderConversationItem)}
+                                </>
+                              )}
+                            </>
                           );
-                        })
+                        })()
                       )}
                     </SidebarMenuSub>
                   </CollapsibleContent>

@@ -40,6 +40,7 @@ export interface User {
 export interface ConversationItem {
   id: string
   title: string
+  isPinned?: boolean
   createdAt: string
   updatedAt: string
   _count?: {
