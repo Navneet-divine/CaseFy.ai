@@ -83,6 +83,13 @@ export function trimMessagesToBudget(
   }
 
   const trimmedMessages = selectedReversed.reverse();
+
+  // Never start a trimmed window with an orphan ToolMessage (without its AIMessage tool_call)
+  while (trimmedMessages.length > 1 && trimmedMessages[0].getType() === 'tool') {
+    const removed = trimmedMessages.shift()!;
+    usedHistoryTokens -= countMessageTokens(removed, modelConfig.tokenizer);
+  }
+
   return {
     trimmedMessages,
     totalInputTokens: systemTokens + usedHistoryTokens,

@@ -1,6 +1,7 @@
 import type { LangGraphRunnableConfig } from '@langchain/langgraph';
 import { SystemMessage } from '@langchain/core/messages';
 import { getChatModel, getModelConfig } from '../models.js';
+import { getMcpToolsByNames } from '../mcp/index.js';
 import { trimMessagesToBudget } from '../utils/tokens.js';
 import { CASEFY_SYSTEM_PROMPT } from '../../utils/ai.js';
 import type { ChatState } from '../state.js';
@@ -10,7 +11,7 @@ import type { ChatState } from '../state.js';
  * 1. Resolves the selected model's config & context budget from `config.configurable.model_id`
  * 2. Injects Long-Term Memories into the SystemMessage
  * 3. Trims Short-Term thread messages (`state.messages`) to fit `modelConfig.maxInputTokens`
- * 4. Invokes the model and returns the AIMessage
+ * 4. Binds MCP tools (`web_search`) and invokes the model
  */
 export async function chatNode(
   state: ChatState,
@@ -18,7 +19,7 @@ export async function chatNode(
 ) {
   const modelId = config.configurable?.model_id as string | undefined;
   const modelConfig = getModelConfig(modelId);
-  const model = getChatModel(modelConfig);
+  const baseModel = getChatModel(modelConfig);
 
   let systemPrompt = CASEFY_SYSTEM_PROMPT;
 
@@ -38,6 +39,14 @@ export async function chatNode(
       `[TokenGuard] Model=${modelConfig.id} | Trimmed ${droppedCount} older messages | Input=${totalInputTokens}/${modelConfig.maxInputTokens} tokens`
     );
   }
+
+  let tools: Awaited<ReturnType<typeof getMcpToolsByNames>> = [];
+  try {
+    tools = await getMcpToolsByNames(['web_search', 'get_weather']);
+  } catch (err) {
+    console.error('Failed to load MCP tools, falling back to base model:', err);
+  }
+  const model = tools.length > 0 ? baseModel.bindTools(tools) : baseModel;
 
   const response = await model.invoke([
     new SystemMessage(systemPrompt),
