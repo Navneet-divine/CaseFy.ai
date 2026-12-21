@@ -14,10 +14,11 @@ Welcome to the development log and architecture guide for the **AI Chatbot** in 
 | ✅ | **4. In-Memory Client Caching & UI State** | React `AppContext` caching for zero-network tab switching, skeleton loaders, input-bar model selector, live token counter, and persistent sidebar state. |
 | ✅ | **5. LangGraph Short-Term & Long-Term Memory** | **Short-Term:** `PostgresSaver` checkpointer (`thread_id = conversation.id`). **Long-Term:** `PostgresStore` (`["memories", userId]`) with `loadMemoryNode` & `saveMemoryNode`. |
 | ✅ | **6. Context Window Boundaries & Token Limits** | Multi-model `MODEL_REGISTRY`, `js-tiktoken` counting, `trimMessagesToBudget()` with orphan `ToolMessage` guard, `85%` single-prompt overflow guard, and `404`/`413`/`429` handling. |
-| ✅ | **7. MCP Server & Live Tools (`web_search`, `get_weather`)** | Built custom root MCP server (`casefy.server.ts`) using `@modelcontextprotocol/sdk` + `@langchain/mcp-adapters` (`MCPAdapter`), exposing Tavily `web_search` and Open-Meteo `get_weather` via `mcpToolNode`. |
-| ⏳ | **8. Human-in-the-Loop (HITL) Approval** | Using LangGraph `interrupt()` and `Command({ resume })` to pause before high-risk/side-effect actions (e.g., sending emails, posting to Instagram) until the user approves. |
-| ⏳ | **9. Multi-Agent Supervisor & More Tools** | Supervisor routing across specialized agents: **Image Generation**, **PPT Generation**, **Legal Case RAG Analyzer**, **Email Agent**, and **Social Agent**. |
-| ⏳ | **10. Production Hardening** | Input guardrails, structured schema validation, rate-limit retry mechanisms, and fallback providers. |
+| ✅ | **7. MCP Server & Live Tools (`web_search`, `get_weather`, `generate_image`)** | Built custom root MCP server (`casefy.server.ts`) using `@modelcontextprotocol/sdk` + `@langchain/mcp-adapters` (`MCPAdapter`), exposing Tavily `web_search` (with images), Open-Meteo `get_weather`, and Cloudflare FLUX.1 + Cloudinary `generate_image` via `mcpToolNode`, plus live UI status pills & image downloads. |
+| ✅ | **8. Automated Unit & MCP Testing (Vitest)** | Added `vitest` (`npm test`) covering `models.test.ts`, `tokens.test.ts` (budget trimming + orphan `ToolMessage` guard), and `mcp.test.ts` (live MCP server discovery). |
+| ⏳ | **9. Human-in-the-Loop (HITL) Approval** | Using LangGraph `interrupt()` and `Command({ resume })` to pause before high-risk/side-effect actions (e.g., sending emails, posting to Instagram) until the user approves. |
+| ⏳ | **10. Multi-Agent Supervisor & More Tools** | Supervisor routing across specialized agents: **PPT Generation**, **Legal Case RAG Analyzer**, **Email Agent**, and **Social Agent**. |
+| ⏳ | **11. Production Hardening** | Input guardrails, structured schema validation, rate-limit retry mechanisms, and fallback providers. |
 
 ---
 
@@ -42,8 +43,9 @@ Welcome to the development log and architecture guide for the **AI Chatbot** in 
   │   │   ├── servers/
   │   │   │   └── casefy.server.ts   # Root CaseFy MCP server (`stdio`)
   │   │   └── tools/
-  │   │       ├── web-search.tool.ts # Tavily live web search (`casefy_web_search`)
-  │   │       └── weather.tool.ts    # Open-Meteo live weather (`casefy_get_weather`)
+  │   │       ├── web-search.tool.ts      # Tavily live web search + images (`casefy_web_search`)
+  │   │       ├── weather.tool.ts         # Open-Meteo live weather (`casefy_get_weather`)
+  │   │       └── image-generator.tool.ts # Cloudflare FLUX.1 + Cloudinary (`casefy_generate_image`)
   │   ├── memory/
   │   │   ├── checkpointer.ts        # Short-Term Memory: PostgresSaver (`thread_id`)
   │   │   └── store.ts               # Long-Term Memory: PostgresStore (`["memories", userId]`)
@@ -60,8 +62,12 @@ Welcome to the development log and architecture guide for the **AI Chatbot** in 
   │   └── chat.routes.ts             # Mounted at `/api/chat` (protected by `isAuthenticated`)
   ├── utils/
   │   └── ai.ts                      # `CASEFY_SYSTEM_PROMPT`
-  └── lib/
-      └── prisma.ts                  # Prisma client
+  ├── lib/
+  │   └── prisma.ts                  # Prisma client
+  └── tests/                         # Vitest unit & MCP discovery tests (`npm test`)
+      ├── models.test.ts
+      ├── tokens.test.ts
+      └── mcp.test.ts
   ```
 - **Frontend Stack:**
   - Next.js (App Router), React, Tailwind CSS.
@@ -80,7 +86,7 @@ We use **LangGraph `StateGraph`** with PostgreSQL persistence and an MCP-powered
 | :--- | :--- | :--- | :--- |
 | **Short-Term Memory** | `PostgresSaver` (`checkpointer`) | Single Conversation (`thread_id`) | Stores all turns (`HumanMessage`, `AIMessage`, `ToolMessage`) in the current thread. |
 | **Long-Term Memory** | `PostgresStore` (`store`) | All Conversations (`["memories", userId]`) | Stores durable user facts & preferences across every chat. |
-| **Live Tools (MCP)** | `MCPAdapter` + `mcpToolNode` | On-demand via `bindTools` | Executes `casefy_web_search` (Tavily) and `casefy_get_weather` (Open-Meteo). |
+| **Live Tools (MCP)** | `MCPAdapter` + `mcpToolNode` | On-demand via `bindTools` | Executes `casefy_web_search` (Tavily), `casefy_get_weather` (Open-Meteo), and `casefy_generate_image` (Cloudflare FLUX.1 + Cloudinary). |
 
 ### Workflow Execution Lifecycle
 
@@ -104,13 +110,13 @@ flowchart TD
 1. **Extended Graph State ([`backend/src/ai/state.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/state.ts)):**
    - Combines `MessagesAnnotation.spec` with `longTermMemories: string[]`.
 2. **Multi-Model Registry & Token Guard ([`models.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/models.ts) & [`tokens.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/utils/tokens.ts)):**
-   - `MODEL_REGISTRY` configures `contextWindow` (`131_072`), safe `maxInputTokens` (`5_500`), `maxOutputTokens` (`2_048`), and `tokenizer`.
+   - `MODEL_REGISTRY` configures `contextWindow` (`131_072`), safe `maxInputTokens` (`3_500` for `gpt-oss-120b` to accommodate 2-pass tool calls under 8,000 TPM), `maxOutputTokens` (`1_500`), and `tokenizer`.
    - `trimMessagesToBudget()` packs messages **newest $\rightarrow$ oldest** and strips any leading orphan `ToolMessage`.
    - Prompts exceeding `85%` of `maxInputTokens` are rejected cleanly with `400` in `chat.controller.ts` before calling Groq.
 3. **MCP Server & Adapter ([`backend/src/ai/mcp/`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/mcp/index.ts)):**
-   - `casefy.server.ts` exposes `web_search` (Tavily) and `get_weather` (Open-Meteo) over `StdioServerTransport`.
+   - `casefy.server.ts` exposes `web_search` (Tavily with compact snippets + images), `get_weather` (Open-Meteo), and `generate_image` (Cloudflare Workers AI `@cf/black-forest-labs/flux-1-schnell` + Cloudinary `casefy-generated-images`) over `StdioServerTransport`.
    - `MCPAdapter` caches toolsets via `ensureToolsetsLoaded()` and resolves both dev (`.ts` via `tsx`) and production (`.js` via `node`).
-   - `chatNode` wraps `getMcpToolsByNames()` in `try/catch` so chat gracefully falls back if MCP is unavailable.
+   - `chatNode` wraps `getMcpToolsByNames()` in `try/catch` so chat gracefully falls back if MCP is unavailable, and `chat.controller.ts` emits live `type: 'status'` SSE events (`Searching the web...`, `Checking live weather...`, `Generating image...`).
 4. **Edit & Regenerate State Rewind ([`chat.controller.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/controllers/chat.controller.ts)):**
    - When `editMessageId` is sent, deletes that message and subsequent messages from Prisma, then rewinds `PostgresSaver` via `RemoveMessage` + `chatGraph.updateState()` before regenerating.
 
@@ -159,8 +165,7 @@ All endpoints require JWT session authentication (`withCredentials: true`):
 
 1. **Human-in-the-Loop (HITL) Approval:**
    - Pause LangGraph execution (`interrupt()`) before side-effect actions (sending emails, posting to Instagram, modifying data) so the user can **Approve**, **Edit**, or **Reject** in the UI before resuming (`Command({ resume })`).
-2. **Multi-Agent Supervisor & Specialized Agents:**
-   - 🎨 **Image Generation Agent** (via MCP tool)
+2. **Multi-Agent Supervisor & More Tools:**
    - 📊 **PowerPoint (PPT) Generation Agent**
    - 📄 **Legal Case RAG Analyzer Agent** (connecting chatbot to CaseFy's uploaded PDFs/chunks)
    - 📧 **Email Agent** (`read_emails`, `write_emails` with HITL confirmation)

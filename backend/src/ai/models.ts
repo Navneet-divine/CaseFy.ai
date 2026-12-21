@@ -71,7 +71,7 @@ export function getChatModel(modelConfig: ModelConfig): ChatGroq {
   const instance = new ChatGroq({
     apiKey: process.env.GROQ_API_KEY,
     model: modelConfig.id,
-    temperature: 0.7,
+    temperature: 0.4,
     maxTokens: modelConfig.maxOutputTokens,
     streaming: true,
   });

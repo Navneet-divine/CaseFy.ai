@@ -1,16 +1,18 @@
-# CaseFy.ai — Legal AI Platform & LangGraph Chatbot
+# CaseFy.ai — Legal AI Platform & LangGraph MCP Chatbot
 
-CaseFy.ai is a full-stack Legal AI & Conversational Assistant platform built with **Next.js (App Router)**, **Express + TypeScript**, **Neon PostgreSQL (Prisma)**, and **LangGraph.js** powered by **Groq (`openai/gpt-oss-120b`)**.
+CaseFy.ai is a full-stack Legal AI & Conversational Assistant platform built with **Next.js (App Router)**, **Express + TypeScript**, **Neon PostgreSQL (Prisma)**, **LangGraph.js**, and **MCP (Model Context Protocol)** powered by **Groq**.
 
 ---
 
 ## 🏗️ Tech Stack
 
 - **Frontend:** Next.js (App Router), React, Tailwind CSS, Shadcn UI, `react-markdown` + `remark-gfm`
-- **Backend:** Node.js, Express, TypeScript (ESM)
-- **AI Orchestration:** [LangGraph.js](https://langchain-ai.github.io/langgraphjs/) (`@langchain/langgraph`, `@langchain/core`, `@langchain/groq`)
-- **LLM Inference:** Groq Cloud (`openai/gpt-oss-120b`, real-time SSE streaming)
-- **Database & ORM:** Neon PostgreSQL + Prisma ORM
+- **Backend:** Node.js, Express, TypeScript (ESM), Vitest
+- **AI Orchestration:** [LangGraph.js](https://langchain-ai.github.io/langgraphjs/) (`@langchain/langgraph`, `@langchain/langgraph-checkpoint-postgres`, `@langchain/groq`)
+- **Tool Protocol (MCP):** `@modelcontextprotocol/sdk` + `@langchain/mcp-adapters` (`MCPAdapter` over `stdio`)
+- **Selectable Models:** `openai/gpt-oss-120b` (default), `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`
+- **Live MCP Tools:** Tavily Web Search (+ images), Open-Meteo Live Weather, Cloudflare Workers AI (`FLUX.1-schnell`) + Cloudinary Image Generation
+- **Database & ORM:** Neon PostgreSQL + Prisma ORM + `PostgresSaver` & `PostgresStore`
 
 ---
 
@@ -20,58 +22,64 @@ CaseFy.ai is a full-stack Legal AI & Conversational Assistant platform built wit
 CaseFy.ai/
 ├── backend/
 │   ├── prisma/
-│   │   └── schema.prisma              # User, Case, File, FileChunk, Conversation, Message
+│   │   └── schema.prisma                  # User, Case, File, FileChunk, Conversation (isPinned), Message
+│   ├── tests/                             # Vitest unit & MCP discovery tests (`npm test`)
+│   │   ├── models.test.ts
+│   │   ├── tokens.test.ts
+│   │   └── mcp.test.ts
 │   └── src/
-│       ├── ai/                        # LangGraph AI Workflow
-│       │   ├── llm.ts                 # ChatGroq instance (openai/gpt-oss-120b)
+│       ├── ai/                            # LangGraph AI Workflow, Memory, Token Guard & MCP
+│       │   ├── models.ts                  # MODEL_REGISTRY, getModelConfig(), getChatModel()
+│       │   ├── llm.ts                     # Non-streaming extractorLlm for Long-Term Memory
+│       │   ├── state.ts                   # ChatStateAnnotation (messages + longTermMemories)
+│       │   ├── graph.ts                   # ReAct StateGraph compiled with { checkpointer, store }
+│       │   ├── mcp/                       # Custom MCP Server, Tools & LangGraph Adapter
+│       │   │   ├── index.ts               # MCPAdapter client & toolset cache
+│       │   │   ├── servers/
+│       │   │   │   └── casefy.server.ts   # Root CaseFy MCP server (stdio)
+│       │   │   └── tools/
+│       │   │       ├── web-search.tool.ts       # Tavily live search + images
+│       │   │       ├── weather.tool.ts          # Open-Meteo live weather
+│       │   │       └── image-generator.tool.ts  # Cloudflare FLUX.1 + Cloudinary
+│       │   ├── memory/
+│       │   │   ├── checkpointer.ts        # Short-Term Memory (PostgresSaver per thread_id)
+│       │   │   └── store.ts               # Long-Term Memory (PostgresStore per userId)
 │       │   ├── nodes/
-│       │   │   └── chat.node.ts       # Invokes LLM with CASEFY_SYSTEM_PROMPT + state.messages
-│       │   └── graph.ts               # StateGraph(MessagesAnnotation): START -> chat -> END
+│       │   │   ├── loadMemory.node.ts     # Loads Long-Term Memories from PostgresStore
+│       │   │   ├── chat.node.ts           # Token-trimmed LLM + bound MCP tools
+│       │   │   ├── mcpTool.node.ts        # Lazy ToolNode executing MCP tools
+│       │   │   └── saveMemory.node.ts     # Extracts & saves new user facts
+│       │   └── utils/
+│       │       └── tokens.ts              # js-tiktoken counter & trimMessagesToBudget()
 │       ├── controllers/
-│       │   └── chat.controller.ts     # Auth, Prisma UI persistence, LangGraph SSE streaming
+│       │   └── chat.controller.ts         # Auth, overflow guard, edit/rewind, SSE status & streaming
 │       ├── routes/
-│       │   └── chat.routes.ts         # /api/chat & /api/chat/conversations endpoints
-│       ├── utils/
-│       │   ├── ai.ts                  # CASEFY_SYSTEM_PROMPT & OpenAI/Groq helper
-│       │   └── memory.ts              # Title generation & summary utilities
-│       └── lib/
-│           └── prisma.ts              # Prisma client
+│       │   └── chat.routes.ts             # /api/chat, /api/chat/models, /api/chat/conversations
+│       └── utils/
+│           └── ai.ts                      # CASEFY_SYSTEM_PROMPT
 └── frontend/
-    ├── app/
-    │   └── chatbot/
-    │       ├── page.tsx               # New chat view (/chatbot)
-    │       └── [id]/page.tsx          # Dynamic conversation view (/chatbot/[id])
+    ├── app/chatbot/                       # /chatbot & /chatbot/[id] dynamic route
     ├── components/
-    │   ├── AIChatbot.tsx              # Real-time SSE chat UI, skeletons, history sheet
-    │   └── Sidebar.tsx                # Collapsible sidebar with persistent history dropdown
+    │   ├── AIChatbot.tsx                  # SSE stream, status pills, model selector, token counter, edit/copy
+    │   ├── MarkdownRenderer.tsx           # Code blocks, tables, rounded images + Download button
+    │   └── Sidebar.tsx                    # Pinned Chats, Rename, Delete, sliding titles
     └── context/
-        └── AppContext.tsx             # In-memory conversation cache across tab navigation
+        └── AppContext.tsx                 # In-memory conversation cache across tab navigation
 ```
 
 ---
 
-## 🔀 Current LangGraph Chatbot Workflow
-
-Right now, the chatbot runs a minimal, clean **LangGraph `StateGraph`** (without graph memory/checkpointer yet — next step is adding `PostgresSaver` short-term memory and long-term user memory):
+## 🔀 Current LangGraph + MCP Workflow
 
 ```mermaid
 flowchart LR
-    A(["START"]) --> B["chatNode (ChatGroq: openai/gpt-oss-120b)"]
-    B --> C(["END"])
+    A(["START"]) --> B["loadMemoryNode"]
+    B --> C["chatNode (Token Guard + Model Selector + Bound MCP Tools)"]
+    C -- "tool_calls" --> D["mcpToolNode (web_search / get_weather / generate_image)"]
+    D --> C
+    C -- "final reply" --> E["saveMemoryNode"]
+    E --> F(["END"])
 ```
-
-### How It Works End-to-End
-
-1. **LLM Setup ([`backend/src/ai/llm.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/llm.ts)):**
-   - Initializes `ChatGroq` with `openai/gpt-oss-120b`, `temperature: 0.7`, `maxTokens: 2048`, and `streaming: true`.
-2. **Chat Node ([`backend/src/ai/nodes/chat.node.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/nodes/chat.node.ts)):**
-   - Prepends `SystemMessage(CASEFY_SYSTEM_PROMPT)` before `...state.messages`, calls `llm.invoke(...)`, and returns `{ messages: [response] }`.
-3. **Graph Compilation ([`backend/src/ai/graph.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/graph.ts)):**
-   - Wires `START -> chat -> END` using `StateGraph(MessagesAnnotation)` and exports `chatGraph`.
-4. **SSE Streaming Controller ([`backend/src/controllers/chat.controller.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/controllers/chat.controller.ts)):**
-   - Creates or loads the `Conversation` in Neon PostgreSQL via Prisma and saves the user's message.
-   - Calls `chatGraph.stream({ messages: [new HumanMessage(prompt.trim())] }, { streamMode: 'messages' })` and streams each token chunk (`data: {"content": ...}`) over Server-Sent Events (SSE) to the frontend.
-   - Saves the completed assistant response to PostgreSQL (`Message` table) for sidebar history and `/chatbot/[id]` reloading.
 
 ---
 
@@ -81,21 +89,24 @@ All endpoints are protected by `isAuthenticated`:
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/chat` | Streams AI response via LangGraph SSE and persists messages to PostgreSQL. |
-| `GET` | `/api/chat/conversations` | Lists authenticated user's conversations (`updatedAt DESC`). |
+| `POST` | `/api/chat` | Streams AI response + live tool status over SSE, handles `editMessageId` rewind, and persists messages. |
+| `GET` | `/api/chat/models` | Lists available models and their context window / input limits from `MODEL_REGISTRY`. |
+| `GET` | `/api/chat/conversations` | Lists conversations ordered by `isPinned DESC, updatedAt DESC`. |
 | `GET` | `/api/chat/conversations/:id` | Fetches a conversation and its chronological messages. |
 | `PATCH` | `/api/chat/conversations/:id` | Renames a conversation title. |
+| `PATCH` | `/api/chat/conversations/:id/pin` | Pins or unpins a conversation. |
 | `DELETE` | `/api/chat/conversations/:id` | Deletes a conversation and cascades to its messages. |
 
 ---
 
-## 🚀 Running Locally
+## 🚀 Running & Testing Locally
 
 ### Backend
 ```bash
 cd backend
 npm install
 npx prisma generate
+npm test      # Runs Vitest unit & MCP discovery tests
 npm run dev
 ```
 
@@ -109,10 +120,8 @@ npm run dev
 ---
 
 ## 🗺️ Next Roadmap Steps
-- **Short-Term Memory in LangGraph:** Add `@langchain/langgraph-checkpoint-postgres` (`PostgresSaver`) with `thread_id` + sliding window / summary node.
-- **Long-Term Memory:** Persist user facts and preferences across all conversations (`userId`).
-- **Context Window & Token Guards:** Token counting and automatic truncation/compaction for `openai/gpt-oss-120b`.
-- **AI Agents & Tools:** Attach `ToolNode` and ReAct agent loops (Web Search, PPT generation, Case RAG tools).
+- **Human-in-the-Loop (HITL) Approval:** `interrupt()` / `Command({ resume })` before side-effect actions (Email, Social).
+- **Multi-Agent Supervisor & More Tools:** PPT Generation, Legal Case RAG Analyzer, Email Agent, and Social Agent.
+- **Production Hardening:** Input guardrails, rate-limit retries, and fallback providers.
 
 For detailed chatbot architecture notes, see [chatbot.md](file:///Users/navneetkushwaha/Developers/CaseFy.ai/chatbot.md).
-

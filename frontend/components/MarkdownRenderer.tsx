@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, Download } from "lucide-react";
 
 interface CodeBlockProps {
   language: string;
@@ -165,8 +165,33 @@ export function MarkdownRenderer({ content }: { content: string }) {
           ),
           img: ({ src, alt }) => {
             if (!src || typeof src !== "string") return null;
+
+            const handleDownload = async (e: React.MouseEvent) => {
+              e.preventDefault();
+              e.stopPropagation();
+              try {
+                const res = await fetch(src);
+                const blob = await res.blob();
+                const blobUrl = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = blobUrl;
+                const safeName = (alt || "casefy-image")
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, "-")
+                  .replace(/^-|-$/g, "")
+                  .slice(0, 40);
+                a.download = `${safeName || "casefy-image"}.png`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(blobUrl);
+              } catch {
+                window.open(src, "_blank", "noopener,noreferrer");
+              }
+            };
+
             return (
-              <span className="block my-3">
+              <span className="group/img relative inline-block my-3 max-w-full">
                 <img
                   src={src}
                   alt={alt || "Image"}
@@ -176,6 +201,15 @@ export function MarkdownRenderer({ content }: { content: string }) {
                   }}
                   className="rounded-xl max-h-72 w-auto max-w-full object-cover border border-border shadow-sm bg-muted/30"
                 />
+                <button
+                  type="button"
+                  onClick={handleDownload}
+                  title="Download image"
+                  className="absolute top-2 right-2 flex items-center gap-1 rounded-lg bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white opacity-0 backdrop-blur-sm transition-opacity hover:bg-black/85 group-hover/img:opacity-100 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Download</span>
+                </button>
               </span>
             );
           },

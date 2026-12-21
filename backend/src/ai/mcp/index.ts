@@ -25,6 +25,11 @@ export const mcpAdapter = new MCPAdapter({
       args: isCompiledJs ? [casefyServerPath] : ['tsx', casefyServerPath],
       env: {
         TAVILY_API_KEY: process.env.TAVILY_API_KEY || '',
+        CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID || '',
+        CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN || '',
+        CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME || '',
+        CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY || '',
+        CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET || '',
       },
     },
   },
