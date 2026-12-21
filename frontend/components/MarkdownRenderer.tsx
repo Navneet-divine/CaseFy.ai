@@ -163,6 +163,22 @@ export function MarkdownRenderer({ content }: { content: string }) {
               {children}
             </a>
           ),
+          img: ({ src, alt }) => {
+            if (!src || typeof src !== "string") return null;
+            return (
+              <span className="block my-3">
+                <img
+                  src={src}
+                  alt={alt || "Image"}
+                  loading="lazy"
+                  onError={(e) => {
+                    e.currentTarget.style.display = "none";
+                  }}
+                  className="rounded-xl max-h-72 w-auto max-w-full object-cover border border-border shadow-sm bg-muted/30"
+                />
+              </span>
+            );
+          },
         }}
       >
         {content}

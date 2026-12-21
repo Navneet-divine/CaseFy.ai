@@ -41,6 +41,7 @@ import {
   MessageSquare,
   Loader2,
   Pencil,
+  Globe,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "@/context/AppContext";
@@ -177,6 +178,7 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
   const [isFetchingChat, setIsFetchingChat] = useState<boolean>(Boolean(targetConvId));
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<string>("");
+  const [toolStatus, setToolStatus] = useState<string | null>(null);
   const [models, setModels] = useState<ModelOption[]>(DEFAULT_MODELS);
   const [selectedModelId, setSelectedModelId] = useState<string>(DEFAULT_MODELS[0].id);
 
@@ -207,7 +209,8 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
   const loadConversation = useCallback(async (convId: string, updateUrl: boolean = true) => {
     try {
       setIsFetchingChat(true);
-      setIsLoading(true);
+      setToolStatus(null);
+    setIsLoading(true);
       const res = await axios.get(`${API_BASE}/api/chat/conversations/${convId}`, {
         withCredentials: true,
       });
@@ -238,6 +241,7 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
       toast.error(err?.response?.data?.error || "Failed to load conversation");
       window.history.replaceState(null, "", "/chatbot");
     } finally {
+      setToolStatus(null);
       setIsLoading(false);
       setIsFetchingChat(false);
     }
@@ -374,6 +378,7 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
       setInput("");
     }
 
+    setToolStatus(null);
     setIsLoading(true);
 
     try {
@@ -427,41 +432,48 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
             break;
           }
 
+          let parsed: any;
           try {
-            const parsed = JSON.parse(dataContent);
+            parsed = JSON.parse(dataContent);
+          } catch {
+            // ignore partial json parse errors
+            continue;
+          }
 
-            // Handle metadata sent at the start of stream (conversationId, title, userMessageId)
-            if (parsed.type === "meta" && parsed.conversationId) {
-              loadedIdRef.current = parsed.conversationId;
-              setActiveConversationId(parsed.conversationId);
-              if (parsed.title) {
-                setActiveConversationTitle(parsed.title);
-              }
-              if (parsed.userMessageId) {
-                setMessages((prev) =>
-                  prev.map((m) =>
-                    m.id === optimisticUserId ? { ...m, id: parsed.userMessageId } : m
-                  )
-                );
-              }
-              // Immediately sync the conversation ID to the URL path so refresh retains the conversation
-              window.history.replaceState(null, "", `/chatbot/${parsed.conversationId}`);
+          // Handle metadata sent at the start of stream (conversationId, title, userMessageId)
+          if (parsed.type === "meta" && parsed.conversationId) {
+            loadedIdRef.current = parsed.conversationId;
+            setActiveConversationId(parsed.conversationId);
+            if (parsed.title) {
+              setActiveConversationTitle(parsed.title);
             }
-
-            if (parsed.content) {
-              accumulatedContent += parsed.content;
+            if (parsed.userMessageId) {
               setMessages((prev) =>
-                prev.map((msg) =>
-                  msg.id === assistantMessageId
-                    ? { ...msg, content: accumulatedContent }
-                    : msg
+                prev.map((m) =>
+                  m.id === optimisticUserId ? { ...m, id: parsed.userMessageId } : m
                 )
               );
-            } else if (parsed.error) {
-              throw new Error(parsed.error);
             }
-          } catch (e) {
-            // ignore partial json parse errors
+            // Immediately sync the conversation ID to the URL path so refresh retains the conversation
+            window.history.replaceState(null, "", `/chatbot/${parsed.conversationId}`);
+          }
+
+          if (parsed.type === "status" && parsed.label) {
+            setToolStatus(parsed.label);
+          }
+
+          if (parsed.content) {
+            setToolStatus(null);
+            accumulatedContent += parsed.content;
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantMessageId
+                  ? { ...msg, content: accumulatedContent }
+                  : msg
+              )
+            );
+          } else if (parsed.error) {
+            throw new Error(parsed.error);
           }
         }
       }
@@ -484,6 +496,7 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
         )
       );
     } finally {
+      setToolStatus(null);
       setIsLoading(false);
       setIsFetchingChat(false);
     }
@@ -820,6 +833,12 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
                       <div className="space-y-2 min-w-0 break-words [overflow-wrap:anywhere]">
                         {message.content ? (
                           <MarkdownRenderer content={message.content} />
+                        ) : toolStatus ? (
+                          <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
+                            <Globe className="w-3.5 h-3.5 text-primary animate-pulse" />
+                            <span className="font-medium text-foreground/80">{toolStatus}</span>
+                            <Loader2 className="w-3 h-3 animate-spin text-primary/70" />
+                          </div>
                         ) : (
                           <div className="flex items-center gap-1.5 py-1">
                             <span className="w-2 h-2 rounded-full bg-primary/60 animate-bounce" />

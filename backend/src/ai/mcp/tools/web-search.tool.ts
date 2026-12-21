@@ -7,11 +7,16 @@ interface SearchResultItem {
   snippet: string;
 }
 
+interface TavilySearchOutput {
+  results: SearchResultItem[];
+  images: string[];
+}
+
 async function searchWithTavily(
   query: string,
   maxResults: number,
   apiKey: string
-): Promise<SearchResultItem[]> {
+): Promise<TavilySearchOutput> {
   const response = await fetch('https://api.tavily.com/search', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -20,6 +25,7 @@ async function searchWithTavily(
       query,
       max_results: maxResults,
       include_answer: false,
+      include_images: true,
     }),
   });
 
@@ -29,13 +35,23 @@ async function searchWithTavily(
 
   const data = (await response.json()) as {
     results?: Array<{ title?: string; url?: string; content?: string }>;
+    images?: Array<string | { url?: string }>;
   };
 
-  return (data.results ?? []).map((r) => ({
-    title: r.title || 'Untitled',
-    url: r.url || '',
-    snippet: r.content || '',
-  }));
+  const results = (data.results ?? []).map((r) => {
+    const raw = (r.content || '').replace(/\s+/g, ' ').trim();
+    return {
+      title: r.title || 'Untitled',
+      url: r.url || '',
+      snippet: raw.length > 350 ? `${raw.slice(0, 350)}...` : raw,
+    };
+  });
+
+  const images = (data.images ?? [])
+    .map((img) => (typeof img === 'string' ? img : img?.url || ''))
+    .filter((url) => url.startsWith('http'));
+
+  return { results, images };
 }
 
 /**
@@ -44,17 +60,17 @@ async function searchWithTavily(
 export function registerWebSearchTool(server: McpServer) {
   server.tool(
     'web_search',
-    'Search the live web using Tavily for current news, recent events, facts, and documentation.',
+    'Search the live web using Tavily for current news, products, purchase links, facts, and relevant images.',
     {
       query: z.string().min(1).describe('The search query to look up on the web'),
       maxResults: z
         .number()
         .int()
         .min(1)
-        .max(10)
+        .max(5)
         .optional()
-        .default(5)
-        .describe('Maximum number of search results to return (default 5)'),
+        .default(3)
+        .describe('Maximum number of search results to return (default 3)'),
     },
     async ({ query, maxResults }) => {
       try {
@@ -71,9 +87,9 @@ export function registerWebSearchTool(server: McpServer) {
           };
         }
 
-        const results = await searchWithTavily(query, maxResults, tavilyKey);
+        const { results, images } = await searchWithTavily(query, maxResults, tavilyKey);
 
-        if (results.length === 0) {
+        if (results.length === 0 && images.length === 0) {
           return {
             content: [
               {
@@ -84,15 +100,23 @@ export function registerWebSearchTool(server: McpServer) {
           };
         }
 
-        const formatted = results
+        const formattedResults = results
           .map(
             (r, idx) =>
               `${idx + 1}. **${r.title}**\nURL: ${r.url}\nSnippet: ${r.snippet}`
           )
           .join('\n\n');
 
+        const formattedImages =
+          images.length > 0
+            ? `\n\nImages:\n${images
+              .slice(0, 2)
+              .map((url, idx) => `${idx + 1}. ${url}`)
+              .join('\n')}`
+            : '';
+
         return {
-          content: [{ type: 'text', text: formatted }],
+          content: [{ type: 'text', text: `${formattedResults}${formattedImages}` }],
         };
       } catch (error: any) {
         return {

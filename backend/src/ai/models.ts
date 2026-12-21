@@ -28,8 +28,8 @@ export const MODEL_REGISTRY: Record<string, ModelConfig> = {
     label: 'GPT-OSS 120B (Groq)',
     provider: 'groq',
     contextWindow: 131_072,
-    maxInputTokens: 5_500, // Leaves 2,048 output tokens safely under Groq Free Tier 8,000 TPM
-    maxOutputTokens: 2_048,
+    maxInputTokens: 3_500, // Leaves room for 2-pass tool calls under Groq Free Tier 8,000 TPM
+    maxOutputTokens: 1_500,
     tokenizer: 'o200k_base',
   },
   'openai/gpt-oss-20b': {
