@@ -11,7 +11,7 @@ CaseFy.ai is a full-stack Legal AI & Conversational Assistant platform built wit
 - **AI Orchestration:** [LangGraph.js](https://langchain-ai.github.io/langgraphjs/) (`@langchain/langgraph`, `@langchain/langgraph-checkpoint-postgres`, `@langchain/groq`)
 - **Tool Protocol (MCP):** `@modelcontextprotocol/sdk` + `@langchain/mcp-adapters` (`MCPAdapter` over `stdio`)
 - **Selectable Models:** `openai/gpt-oss-120b` (default), `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`
-- **Live MCP Tools:** Tavily Web Search (+ images), Open-Meteo Live Weather, Cloudflare Workers AI (`FLUX.1-schnell`) + Cloudinary Image Generation
+- **Live MCP Tools:** Tavily Web Search (+ images), Open-Meteo Live Weather, Cloudflare Workers AI (`FLUX.1-schnell`) Image Generation, `pdfkit` PDF Document Generation, and `pptxgenjs` PowerPoint (`.pptx`) Generation (assets hosted on Cloudinary under `casefy/images`, `casefy/pdfs`, `casefy/ppts`)
 - **Database & ORM:** Neon PostgreSQL + Prisma ORM + `PostgresSaver` & `PostgresStore`
 
 ---
@@ -40,7 +40,9 @@ CaseFy.ai/
 │       │   │   └── tools/
 │       │   │       ├── web-search.tool.ts       # Tavily live search + images
 │       │   │       ├── weather.tool.ts          # Open-Meteo live weather
-│       │   │       └── image-generator.tool.ts  # Cloudflare FLUX.1 + Cloudinary
+│       │   │       ├── image-generator.tool.ts  # Cloudflare FLUX.1 + Cloudinary (`casefy/images`)
+│       │   │       ├── pdf-generator.tool.ts    # pdfkit multi-page PDF + Cloudinary (`casefy/pdfs`)
+│       │   │       └── ppt-generator.tool.ts    # pptxgenjs 16:9 PPTX + Cloudinary (`casefy/ppts`)
 │       │   ├── memory/
 │       │   │   ├── checkpointer.ts        # Short-Term Memory (PostgresSaver per thread_id)
 │       │   │   └── store.ts               # Long-Term Memory (PostgresStore per userId)
@@ -60,9 +62,9 @@ CaseFy.ai/
 └── frontend/
     ├── app/chatbot/                       # /chatbot & /chatbot/[id] dynamic route
     ├── components/
-    │   ├── AIChatbot.tsx                  # SSE stream, status pills, model selector, token counter, edit/copy
-    │   ├── MarkdownRenderer.tsx           # Code blocks, tables, rounded images + Download button
-    │   └── Sidebar.tsx                    # Pinned Chats, Rename, Delete, sliding titles
+    │   ├── AIChatbot.tsx                  # SSE stream, status pills, split-pane PDF/PPTX preview, model selector, token counter, edit/copy
+    │   ├── MarkdownRenderer.tsx           # Code blocks, tables, rounded images + PDF/PPTX cards (Preview, Live Link, Download)
+    │   └── Sidebar.tsx                    # Pinned Chats, Rename, Delete, sliding titles, auto-hide scrollbar
     └── context/
         └── AppContext.tsx                 # In-memory conversation cache across tab navigation
 ```
@@ -75,7 +77,7 @@ CaseFy.ai/
 flowchart LR
     A(["START"]) --> B["loadMemoryNode"]
     B --> C["chatNode (Token Guard + Model Selector + Bound MCP Tools)"]
-    C -- "tool_calls" --> D["mcpToolNode (web_search / get_weather / generate_image)"]
+    C -- "tool_calls" --> D["mcpToolNode (web_search / get_weather / generate_image / generate_pdf / generate_ppt)"]
     D --> C
     C -- "final reply" --> E["saveMemoryNode"]
     E --> F(["END"])

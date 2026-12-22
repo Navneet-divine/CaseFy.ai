@@ -91,7 +91,7 @@ export function registerImageGeneratorTool(server: McpServer) {
 
         const dataUri = `data:image/jpeg;base64,${cfData.result.image}`;
         const uploadResult = await cloudinary.uploader.upload(dataUri, {
-          folder: 'casefy-generated-images',
+          folder: 'casefy/images',
           resource_type: 'image',
         });
 

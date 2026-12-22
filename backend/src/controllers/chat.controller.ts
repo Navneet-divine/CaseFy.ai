@@ -13,6 +13,8 @@ const TOOL_STATUS_LABELS: Record<string, string> = {
   casefy_web_search: 'Searching the web...',
   casefy_get_weather: 'Checking live weather...',
   casefy_generate_image: 'Generating image...',
+  casefy_generate_pdf: 'Generating PDF...',
+  casefy_generate_ppt: 'Generating presentation...',
 };
 
 /**

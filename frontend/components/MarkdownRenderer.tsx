@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Check, Copy, Download } from "lucide-react";
+import { Check, Copy, Download, ExternalLink, Eye, FileText, Presentation } from "lucide-react";
 
 interface CodeBlockProps {
   language: string;
@@ -53,7 +53,19 @@ export function CodeBlock({ language, value }: CodeBlockProps) {
   );
 }
 
-export function MarkdownRenderer({ content }: { content: string }) {
+export interface PreviewDocument {
+  url: string;
+  title: string;
+  type: "pdf" | "pptx";
+}
+
+export function MarkdownRenderer({
+  content,
+  onPreviewDocument,
+}: {
+  content: string;
+  onPreviewDocument?: (doc: PreviewDocument) => void;
+}) {
   return (
     <div className="markdown-content text-sm leading-relaxed space-y-2">
       <ReactMarkdown
@@ -153,16 +165,126 @@ export function MarkdownRenderer({ content }: { content: string }) {
               {children}
             </td>
           ),
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-primary font-medium underline underline-offset-4 hover:text-primary/80 transition-colors"
-            >
-              {children}
-            </a>
-          ),
+          a: ({ href, children }) => {
+            const isPdf =
+              typeof href === "string" &&
+              (/\.pdf(\?.*)?$/i.test(href) || /public_id=[^&]*\.pdf/i.test(href));
+            const isPptx =
+              typeof href === "string" &&
+              (/\.pptx(\?.*)?$/i.test(href) || /public_id=[^&]*\.pptx/i.test(href));
+            if ((isPdf || isPptx) && href) {
+              const ext = isPptx ? "pptx" : "pdf";
+              const fallbackLabel = isPptx ? "Generated Presentation.pptx" : "Generated Document.pdf";
+              const labelText =
+                typeof children === "string"
+                  ? children
+                  : Array.isArray(children)
+                  ? children.map((c) => (typeof c === "string" ? c : "")).join("") || fallbackLabel
+                  : fallbackLabel;
+
+              const handleFileDownload = async (e: React.MouseEvent) => {
+                e.preventDefault();
+                e.stopPropagation();
+                try {
+                  const res = await fetch(href);
+                  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                  const blob = await res.blob();
+                  if (blob.size === 0) throw new Error("Empty file");
+                  const blobUrl = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = blobUrl;
+                  const safeSlug = labelText
+                    .replace(/^download\s+/i, "")
+                    .replace(/\s*\((pdf|pptx?)\)\s*$/i, "")
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]+/g, "-")
+                    .replace(/^-|-$/g, "")
+                    .slice(0, 45);
+                  a.download = `${safeSlug || (isPptx ? "presentation" : "document")}.${ext}`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(blobUrl);
+                } catch {
+                  window.open(href, "_blank", "noopener,noreferrer");
+                }
+              };
+
+              return (
+                <span className="my-3 flex flex-col gap-2.5 rounded-xl border border-border bg-card/80 px-3.5 py-3 shadow-xs [overflow-wrap:normal] break-normal">
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/20">
+                      {isPptx ? (
+                        <Presentation className="w-4 h-4" />
+                      ) : (
+                        <FileText className="w-4 h-4" />
+                      )}
+                    </span>
+                    <span className="flex-1 min-w-0">
+                      <span className="block truncate text-xs font-semibold text-foreground">
+                        {labelText}
+                      </span>
+                      <span className="block truncate text-[10px] text-muted-foreground">
+                        {isPptx ? "PowerPoint Presentation (.pptx)" : "PDF Document"}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    {onPreviewDocument && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onPreviewDocument({
+                            url: href,
+                            title: labelText,
+                            type: isPptx ? "pptx" : "pdf",
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted transition-colors cursor-pointer"
+                        title="Open preview panel"
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>Preview</span>
+                      </button>
+                    )}
+                    <a
+                      href={
+                        isPptx
+                          ? `https://view.officeapps.live.com/op/view.aspx?src=${encodeURIComponent(href)}`
+                          : href
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted transition-colors"
+                      title={isPptx ? "Open live presentation link" : "Open live PDF link"}
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Live Link</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={handleFileDownload}
+                      className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Download</span>
+                    </button>
+                  </span>
+                </span>
+              );
+            }
+
+            return (
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary font-medium underline underline-offset-4 hover:text-primary/80 transition-colors"
+              >
+                {children}
+              </a>
+            );
+          },
           img: ({ src, alt }) => {
             if (!src || typeof src !== "string") return null;
 

@@ -14,10 +14,10 @@ Welcome to the development log and architecture guide for the **AI Chatbot** in 
 | ✅ | **4. In-Memory Client Caching & UI State** | React `AppContext` caching for zero-network tab switching, skeleton loaders, input-bar model selector, live token counter, and persistent sidebar state. |
 | ✅ | **5. LangGraph Short-Term & Long-Term Memory** | **Short-Term:** `PostgresSaver` checkpointer (`thread_id = conversation.id`). **Long-Term:** `PostgresStore` (`["memories", userId]`) with `loadMemoryNode` & `saveMemoryNode`. |
 | ✅ | **6. Context Window Boundaries & Token Limits** | Multi-model `MODEL_REGISTRY`, `js-tiktoken` counting, `trimMessagesToBudget()` with orphan `ToolMessage` guard, `85%` single-prompt overflow guard, and `404`/`413`/`429` handling. |
-| ✅ | **7. MCP Server & Live Tools (`web_search`, `get_weather`, `generate_image`)** | Built custom root MCP server (`casefy.server.ts`) using `@modelcontextprotocol/sdk` + `@langchain/mcp-adapters` (`MCPAdapter`), exposing Tavily `web_search` (with images), Open-Meteo `get_weather`, and Cloudflare FLUX.1 + Cloudinary `generate_image` via `mcpToolNode`, plus live UI status pills & image downloads. |
-| ✅ | **8. Automated Unit & MCP Testing (Vitest)** | Added `vitest` (`npm test`) covering `models.test.ts`, `tokens.test.ts` (budget trimming + orphan `ToolMessage` guard), and `mcp.test.ts` (live MCP server discovery). |
+| ✅ | **7. MCP Server & Live Tools (`web_search`, `get_weather`, `generate_image`, `generate_pdf`, `generate_ppt`)** | Built custom root MCP server (`casefy.server.ts`) using `@modelcontextprotocol/sdk` + `@langchain/mcp-adapters` (`MCPAdapter`), exposing Tavily `web_search`, Open-Meteo `get_weather`, Cloudflare FLUX.1 `generate_image`, `pdfkit` `generate_pdf`, and `pptxgenjs` `generate_ppt` (stored in Cloudinary `casefy/images`, `casefy/pdfs`, `casefy/ppts` with signed `private_download_url`), plus live SSE status pills, ChatGPT-style split-pane preview, and responsive download cards. |
+| ✅ | **8. Automated Unit & MCP Testing (Vitest)** | Added `vitest` (`npm test`) covering `models.test.ts`, `tokens.test.ts` (budget trimming + orphan `ToolMessage` guard), and `mcp.test.ts` (live MCP server discovery for all 5 tools). |
 | ⏳ | **9. Human-in-the-Loop (HITL) Approval** | Using LangGraph `interrupt()` and `Command({ resume })` to pause before high-risk/side-effect actions (e.g., sending emails, posting to Instagram) until the user approves. |
-| ⏳ | **10. Multi-Agent Supervisor & More Tools** | Supervisor routing across specialized agents: **PPT Generation**, **Legal Case RAG Analyzer**, **Email Agent**, and **Social Agent**. |
+| ⏳ | **10. Multi-Agent Supervisor & More Tools** | Supervisor routing across specialized agents: **Legal Case RAG Analyzer**, **Email Agent**, and **Social Agent**. |
 | ⏳ | **11. Production Hardening** | Input guardrails, structured schema validation, rate-limit retry mechanisms, and fallback providers. |
 
 ---
@@ -45,7 +45,9 @@ Welcome to the development log and architecture guide for the **AI Chatbot** in 
   │   │   └── tools/
   │   │       ├── web-search.tool.ts      # Tavily live web search + images (`casefy_web_search`)
   │   │       ├── weather.tool.ts         # Open-Meteo live weather (`casefy_get_weather`)
-  │   │       └── image-generator.tool.ts # Cloudflare FLUX.1 + Cloudinary (`casefy_generate_image`)
+  │   │       ├── image-generator.tool.ts # Cloudflare FLUX.1 + Cloudinary (`casefy_generate_image`)
+  │   │       ├── pdf-generator.tool.ts   # pdfkit multi-page PDF + Cloudinary (`casefy_generate_pdf`)
+  │   │       └── ppt-generator.tool.ts   # pptxgenjs 16:9 PPTX + Cloudinary (`casefy_generate_ppt`)
   │   ├── memory/
   │   │   ├── checkpointer.ts        # Short-Term Memory: PostgresSaver (`thread_id`)
   │   │   └── store.ts               # Long-Term Memory: PostgresStore (`["memories", userId]`)
@@ -86,7 +88,7 @@ We use **LangGraph `StateGraph`** with PostgreSQL persistence and an MCP-powered
 | :--- | :--- | :--- | :--- |
 | **Short-Term Memory** | `PostgresSaver` (`checkpointer`) | Single Conversation (`thread_id`) | Stores all turns (`HumanMessage`, `AIMessage`, `ToolMessage`) in the current thread. |
 | **Long-Term Memory** | `PostgresStore` (`store`) | All Conversations (`["memories", userId]`) | Stores durable user facts & preferences across every chat. |
-| **Live Tools (MCP)** | `MCPAdapter` + `mcpToolNode` | On-demand via `bindTools` | Executes `casefy_web_search` (Tavily), `casefy_get_weather` (Open-Meteo), and `casefy_generate_image` (Cloudflare FLUX.1 + Cloudinary). |
+| **Live Tools (MCP)** | `MCPAdapter` + `mcpToolNode` | On-demand via `bindTools` | Executes `casefy_web_search` (Tavily), `casefy_get_weather` (Open-Meteo), `casefy_generate_image` (Cloudflare FLUX.1), `casefy_generate_pdf` (`pdfkit`), and `casefy_generate_ppt` (`pptxgenjs`). |
 
 ### Workflow Execution Lifecycle
 
@@ -96,7 +98,7 @@ flowchart TD
     B --> C["loadMemoryNode: store.search(['memories', userId])"]
     C --> D["chatNode: Trim history + bind MCP tools + invoke ChatGroq"]
     D --> E{"tool_calls > 0?"}
-    E -- "Yes" --> F["mcpToolNode: Run casefy_web_search / casefy_get_weather"]
+    E -- "Yes" --> F["mcpToolNode: Run casefy_web_search / get_weather / generate_image / generate_pdf / generate_ppt"]
     F --> D
     E -- "No" --> G["Stream final tokens to SSE (filter: langgraph_node === 'chatNode')"]
     E -- "No" --> H["saveMemoryNode: extractorLlm saves new user facts"]
@@ -114,9 +116,10 @@ flowchart TD
    - `trimMessagesToBudget()` packs messages **newest $\rightarrow$ oldest** and strips any leading orphan `ToolMessage`.
    - Prompts exceeding `85%` of `maxInputTokens` are rejected cleanly with `400` in `chat.controller.ts` before calling Groq.
 3. **MCP Server & Adapter ([`backend/src/ai/mcp/`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/ai/mcp/index.ts)):**
-   - `casefy.server.ts` exposes `web_search` (Tavily with compact snippets + images), `get_weather` (Open-Meteo), and `generate_image` (Cloudflare Workers AI `@cf/black-forest-labs/flux-1-schnell` + Cloudinary `casefy-generated-images`) over `StdioServerTransport`.
+   - `casefy.server.ts` exposes `web_search` (Tavily with compact snippets + images), `get_weather` (Open-Meteo), `generate_image` (Cloudflare Workers AI `@cf/black-forest-labs/flux-1-schnell` -> Cloudinary `casefy/images`), `generate_pdf` (`pdfkit` multi-page PDF -> Cloudinary `casefy/pdfs` signed `private_download_url`), and `generate_ppt` (`pptxgenjs` 16:9 deck -> Cloudinary `casefy/ppts` signed `private_download_url`) over `StdioServerTransport`.
    - `MCPAdapter` caches toolsets via `ensureToolsetsLoaded()` and resolves both dev (`.ts` via `tsx`) and production (`.js` via `node`).
-   - `chatNode` wraps `getMcpToolsByNames()` in `try/catch` so chat gracefully falls back if MCP is unavailable, and `chat.controller.ts` emits live `type: 'status'` SSE events (`Searching the web...`, `Checking live weather...`, `Generating image...`).
+   - `chatNode` wraps `getMcpToolsByNames()` in `try/catch` so chat gracefully falls back if MCP is unavailable, and `chat.controller.ts` emits live `type: 'status'` SSE events (`Searching the web...`, `Checking live weather...`, `Generating image...`, `Generating PDF...`, `Generating presentation...`).
+   - Frontend (`AIChatbot.tsx`, `MarkdownRenderer.tsx`, `Sidebar.tsx`) auto-opens a ChatGPT-style right-side Document Preview split pane for generated PDFs and PPTX decks (1.5x oversampled Office Online embed + expand width toggle), renders responsive Preview / Live Link / Download cards, and auto-hides the sidebar scrollbar until scrolling.
 4. **Edit & Regenerate State Rewind ([`chat.controller.ts`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/backend/src/controllers/chat.controller.ts)):**
    - When `editMessageId` is sent, deletes that message and subsequent messages from Prisma, then rewinds `PostgresSaver` via `RemoveMessage` + `chatGraph.updateState()` before regenerating.
 

@@ -17,6 +17,8 @@ describe('CaseFy MCP Server & Tool Discovery (mcp/index.ts)', () => {
     expect(names).toContain('casefy_web_search');
     expect(names).toContain('casefy_get_weather');
     expect(names).toContain('casefy_generate_image');
+    expect(names).toContain('casefy_generate_pdf');
+    expect(names).toContain('casefy_generate_ppt');
   }, 15000);
 
   it('filters MCP tools cleanly by tool name', async () => {

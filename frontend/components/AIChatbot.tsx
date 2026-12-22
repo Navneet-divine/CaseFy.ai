@@ -6,7 +6,7 @@ import { useSearchParams, useRouter, useParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
-import { MarkdownRenderer } from "@/components/MarkdownRenderer";
+import { MarkdownRenderer, type PreviewDocument } from "@/components/MarkdownRenderer";
 import {
   Sheet,
   SheetContent,
@@ -42,6 +42,13 @@ import {
   Loader2,
   Pencil,
   Globe,
+  FileText,
+  Presentation,
+  ExternalLink,
+  Download,
+  X,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "@/context/AppContext";
@@ -147,6 +154,21 @@ const STARTER_PROMPTS = [
   },
 ];
 
+function extractPreviewDocument(markdown: string): PreviewDocument | null {
+  const linkRegex = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = linkRegex.exec(markdown)) !== null) {
+    const [, rawTitle, url] = match;
+    if (/\.pdf(\?.*)?$/i.test(url) || /public_id=[^&]*\.pdf/i.test(url)) {
+      return { url, title: rawTitle.trim() || "PDF Document", type: "pdf" };
+    }
+    if (/\.pptx(\?.*)?$/i.test(url) || /public_id=[^&]*\.pptx/i.test(url)) {
+      return { url, title: rawTitle.trim() || "PowerPoint Presentation", type: "pptx" };
+    }
+  }
+  return null;
+}
+
 interface AIChatbotProps {
   conversationId?: string;
 }
@@ -161,6 +183,8 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
 
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [previewDoc, setPreviewDoc] = useState<PreviewDocument | null>(null);
+  const [isPreviewExpanded, setIsPreviewExpanded] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -478,6 +502,12 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
         }
       }
 
+      // Auto-open right-side preview panel if a PDF or PPTX was generated
+      const detectedDoc = extractPreviewDocument(accumulatedContent);
+      if (detectedDoc) {
+        setPreviewDoc(detectedDoc);
+      }
+
       // Re-fetch conversations list so latest conversation / message count updates
       fetchConversations(true);
       if (typeof window !== "undefined") {
@@ -668,8 +698,12 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
         </div>
       </header>
 
-      {/* Chat Messages Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 space-y-6">
+      {/* Main Split Body: Chat + Optional Right Document Preview */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* Left Pane: Chat Messages + Input */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
+          {/* Chat Messages Body */}
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6 space-y-6">
         {isFetchingChat ? (
           /* Message Skeletons while conversation is loading from database */
           <div className="w-full px-4 md:px-8 space-y-6 animate-in fade-in-50 duration-200">
@@ -832,10 +866,21 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
                     ) : (
                       <div className="space-y-2 min-w-0 break-words [overflow-wrap:anywhere]">
                         {message.content ? (
-                          <MarkdownRenderer content={message.content} />
+                          <MarkdownRenderer
+                            content={message.content}
+                            onPreviewDocument={setPreviewDoc}
+                          />
                         ) : toolStatus ? (
                           <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
-                            <Globe className="w-3.5 h-3.5 text-primary animate-pulse" />
+                            {toolStatus.toLowerCase().includes("pdf") ? (
+                              <FileText className="w-3.5 h-3.5 text-primary animate-pulse" />
+                            ) : toolStatus.toLowerCase().includes("presentation") ? (
+                              <Presentation className="w-3.5 h-3.5 text-primary animate-pulse" />
+                            ) : toolStatus.toLowerCase().includes("image") ? (
+                              <Sparkles className="w-3.5 h-3.5 text-primary animate-pulse" />
+                            ) : (
+                              <Globe className="w-3.5 h-3.5 text-primary animate-pulse" />
+                            )}
                             <span className="font-medium text-foreground/80">{toolStatus}</span>
                             <Loader2 className="w-3 h-3 animate-spin text-primary/70" />
                           </div>
@@ -911,7 +956,7 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
       {/* Input Area */}
       <footer className="shrink-0 p-4 md:p-6 bg-background/80 backdrop-blur-md border-t border-border">
         <div className="max-w-4xl mx-auto space-y-2">
-          <div className="relative flex items-center bg-card border border-border rounded-2xl shadow-sm focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary transition-all p-1.5">
+          <div className="relative flex flex-col sm:flex-row sm:items-center bg-card border border-border rounded-2xl shadow-sm focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary transition-all p-1.5">
             <Textarea
               ref={textareaRef}
               value={input}
@@ -921,11 +966,11 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
               rows={1}
               className="resize-none border-0 shadow-none focus-visible:ring-0 text-sm max-h-36 min-h-[44px] py-2.5 px-3 bg-transparent text-foreground placeholder:text-muted-foreground"
             />
-            <div className="flex items-center gap-1.5 px-2 shrink-0">
+            <div className="flex items-center justify-end gap-1.5 px-2 pb-1 sm:pb-0 shrink-0">
               <Select value={selectedModelId} onValueChange={setSelectedModelId}>
                 <SelectTrigger
                   size="sm"
-                  className="h-8 text-xs w-auto max-w-[175px] border-0 bg-muted/50 hover:bg-muted rounded-xl px-2.5 shadow-none focus:ring-0"
+                  className="h-8 text-xs w-auto max-w-[155px] sm:max-w-[175px] border-0 bg-muted/50 hover:bg-muted rounded-xl px-2.5 shadow-none focus:ring-0"
                   title="Select AI Model"
                 >
                   <SelectValue placeholder="Select model" />
@@ -971,6 +1016,110 @@ export function AIChatbot({ conversationId: propConvId }: AIChatbotProps = {}) {
           </div>
         </div>
       </footer>
+        </div>
+
+        {/* Right Pane: ChatGPT-style Live Document Preview */}
+        {previewDoc && (
+          <aside
+            className={`fixed inset-0 h-[100dvh] md:h-auto z-50 md:static md:z-auto w-full shrink-0 border-l border-border bg-card flex flex-col min-h-0 animate-in slide-in-from-right-4 duration-200 transition-[width] ${
+              isPreviewExpanded
+                ? "md:w-[64%] lg:w-[66%]"
+                : "md:w-[46%] lg:w-[48%]"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-border bg-card/80 backdrop-blur-sm shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/20">
+                  {previewDoc.type === "pptx" ? (
+                    <Presentation className="w-3.5 h-3.5" />
+                  ) : (
+                    <FileText className="w-3.5 h-3.5" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-foreground truncate">
+                    {previewDoc.title}
+                  </p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {previewDoc.type === "pptx" ? "PowerPoint Preview" : "PDF Preview"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <a
+                  href={
+                    previewDoc.type === "pptx"
+                      ? `https://view.officeapps.live.com/op/view.aspx?src=${encodeURIComponent(previewDoc.url)}`
+                      : previewDoc.url
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted transition-colors"
+                  title="Open live link in new tab"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  <span className="hidden sm:inline">Live Link</span>
+                </a>
+                <a
+                  href={previewDoc.url}
+                  download
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
+                  title="Download file"
+                >
+                  <Download className="w-3 h-3" />
+                  <span className="hidden sm:inline">Download</span>
+                </a>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setIsPreviewExpanded((prev) => !prev)}
+                  className="hidden md:inline-flex h-7 w-7 text-muted-foreground hover:text-foreground"
+                  title={isPreviewExpanded ? "Restore preview width" : "Expand preview width"}
+                >
+                  {isPreviewExpanded ? (
+                    <Minimize2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  )}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => {
+                    setPreviewDoc(null);
+                    setIsPreviewExpanded(false);
+                  }}
+                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                  title="Close preview"
+                >
+                  <X className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 bg-muted/20 relative overflow-hidden">
+              {previewDoc.type === "pptx" ? (
+                <iframe
+                  key={previewDoc.url}
+                  src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(previewDoc.url)}`}
+                  className="w-[150%] h-[150%] origin-top-left scale-[0.66667] border-0 bg-white"
+                  title={previewDoc.title}
+                />
+              ) : (
+                <iframe
+                  key={previewDoc.url}
+                  src={previewDoc.url}
+                  className="w-full h-full border-0 bg-white"
+                  title={previewDoc.title}
+                />
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
     </div>
   );
 }

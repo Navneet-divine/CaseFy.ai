@@ -162,6 +162,24 @@ export function AppSidebar(props: React.ComponentProps<typeof ShadcnSidebar>) {
   const [renameInput, setRenameInput] = React.useState("");
   const [isRenaming, setIsRenaming] = React.useState(false);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
+  const [isScrolling, setIsScrolling] = React.useState(false);
+  const scrollTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleSidebarScroll = React.useCallback(() => {
+    setIsScrolling(true);
+    if (scrollTimerRef.current) {
+      clearTimeout(scrollTimerRef.current);
+    }
+    scrollTimerRef.current = setTimeout(() => {
+      setIsScrolling(false);
+    }, 900);
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    };
+  }, []);
 
   React.useEffect(() => {
     fetchConversations();
@@ -298,7 +316,10 @@ export function AppSidebar(props: React.ComponentProps<typeof ShadcnSidebar>) {
       </SidebarHeader>
 
       {/* Navigation Content */}
-      <SidebarContent>
+      <SidebarContent
+        onScroll={handleSidebarScroll}
+        className={`scrollbar-auto-hide ${isScrolling ? "is-scrolling" : ""}`}
+      >
         <SidebarGroup>
           <SidebarGroupLabel className="text-xs uppercase tracking-wider text-muted-foreground group-data-[collapsible=icon]:hidden">
             Platform

@@ -42,7 +42,7 @@ export async function chatNode(
 
   let tools: Awaited<ReturnType<typeof getMcpToolsByNames>> = [];
   try {
-    tools = await getMcpToolsByNames(['web_search', 'get_weather', 'generate_image']);
+    tools = await getMcpToolsByNames(['web_search', 'get_weather', 'generate_image', 'generate_pdf', 'generate_ppt']);
   } catch (err) {
     console.error('Failed to load MCP tools, falling back to base model:', err);
   }
