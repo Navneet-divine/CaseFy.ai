@@ -25,6 +25,7 @@ import {
   PinOff,
   ChevronRight,
   ChevronDown,
+  Blocks,
 } from "lucide-react";
 
 import { useApp } from "@/context/AppContext";
@@ -503,8 +504,27 @@ export function AppSidebar(props: React.ComponentProps<typeof ShadcnSidebar>) {
         </SidebarGroup>
       </SidebarContent>
 
+      {/* Integrations Shortcut (above user footer & its top border) */}
+      <div className="border-t border-border px-2 py-1.5">
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              asChild
+              isActive={pathname === "/integrations" || pathname.startsWith("/integrations/")}
+              tooltip="Integrations"
+              className="hover:bg-sidebar-accent/70 transition-colors"
+            >
+              <Link href="/integrations">
+                <Blocks className="size-4" />
+                <span className="group-data-[collapsible=icon]:hidden">Integrations</span>
+              </Link>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </div>
+
       {/* Footer with User Menu Popup */}
-      <SidebarFooter className="border-t border-border p-2 ">
+      <SidebarFooter className="border-t border-border p-2">
         <SidebarMenu>
           <SidebarMenuItem>
             <DropdownMenu>

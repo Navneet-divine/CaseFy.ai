@@ -22,7 +22,7 @@ CaseFy.ai is a full-stack Legal AI & Conversational Assistant platform built wit
 CaseFy.ai/
 ├── backend/
 │   ├── prisma/
-│   │   └── schema.prisma                  # User, Case, File, FileChunk, Conversation (isPinned), Message
+│   │   └── schema.prisma                  # User, Case, File, FileChunk, Conversation (isPinned), Message, UserIntegration
 │   ├── tests/                             # Vitest unit & MCP discovery tests (`npm test`)
 │   │   ├── models.test.ts
 │   │   ├── tokens.test.ts
@@ -54,17 +54,23 @@ CaseFy.ai/
 │       │   └── utils/
 │       │       └── tokens.ts              # js-tiktoken counter & trimMessagesToBudget()
 │       ├── controllers/
-│       │   └── chat.controller.ts         # Auth, overflow guard, edit/rewind, SSE status & streaming
+│       │   ├── chat.controller.ts         # Auth, overflow guard, edit/rewind, SSE status & streaming
+│       │   └── integration.controller.ts  # Gmail OAuth 2.0 connect, callback, list, disconnect
 │       ├── routes/
-│       │   └── chat.routes.ts             # /api/chat, /api/chat/models, /api/chat/conversations
+│       │   ├── chat.routes.ts             # /api/chat, /api/chat/models, /api/chat/conversations
+│       │   └── integration.routes.ts      # /api/integrations & /api/integrations/google/*
+│       ├── services/
+│       │   └── googleIntegration.service.ts # Signed OAuth state, token exchange & auto-refresh
 │       └── utils/
-│           └── ai.ts                      # CASEFY_SYSTEM_PROMPT
+│           ├── ai.ts                      # CASEFY_SYSTEM_PROMPT
+│           └── crypto.ts                  # AES-256-GCM encryption for user OAuth tokens
 └── frontend/
     ├── app/chatbot/                       # /chatbot & /chatbot/[id] dynamic route
+    ├── app/integrations/                  # /integrations Gmail OAuth connector page
     ├── components/
     │   ├── AIChatbot.tsx                  # SSE stream, status pills, split-pane PDF/PPTX preview, model selector, token counter, edit/copy
     │   ├── MarkdownRenderer.tsx           # Code blocks, tables, rounded images + PDF/PPTX cards (Preview, Live Link, Download)
-    │   └── Sidebar.tsx                    # Pinned Chats, Rename, Delete, sliding titles, auto-hide scrollbar
+    │   └── Sidebar.tsx                    # Pinned Chats, Rename, Delete, sliding titles, auto-hide scrollbar, Integrations link
     └── context/
         └── AppContext.tsx                 # In-memory conversation cache across tab navigation
 ```

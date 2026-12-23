@@ -9,6 +9,7 @@ import userRoutes from './routes/user.routes.js';
 import caseRoutes from './routes/case.routes.js';
 import fileRoutes from './routes/file.routes.js';
 import chatRoutes from './routes/chat.routes.js';
+import integrationRoutes from './routes/integration.routes.js';
 
 const app = express();
 
@@ -54,6 +55,7 @@ app.use('/api/users', userRoutes);
 app.use('/api/cases', caseRoutes);
 app.use('/api/files', fileRoutes);
 app.use('/api/chat', chatRoutes);
+app.use('/api/integrations', integrationRoutes);
 
 const PORT = process.env.PORT || 5000;
 

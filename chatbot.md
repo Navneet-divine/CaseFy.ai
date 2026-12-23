@@ -59,11 +59,16 @@ Welcome to the development log and architecture guide for the **AI Chatbot** in 
   │   └── utils/
   │       └── tokens.ts              # `countTextTokens()`, `trimMessagesToBudget()`
   ├── controllers/
-  │   └── chat.controller.ts         # Auth, overflow guard, edit/rewind, LangGraph SSE streaming
+  │   ├── chat.controller.ts         # Auth, overflow guard, edit/rewind, LangGraph SSE streaming
+  │   └── integration.controller.ts  # Gmail OAuth 2.0 connect, callback, list, disconnect
   ├── routes/
-  │   └── chat.routes.ts             # Mounted at `/api/chat` (protected by `isAuthenticated`)
+  │   ├── chat.routes.ts             # Mounted at `/api/chat` (protected by `isAuthenticated`)
+  │   └── integration.routes.ts      # Mounted at `/api/integrations` (OAuth + token status)
+  ├── services/
+  │   └── googleIntegration.service.ts # HMAC-signed OAuth state, token exchange & auto-refresh
   ├── utils/
-  │   └── ai.ts                      # `CASEFY_SYSTEM_PROMPT`
+  │   ├── ai.ts                      # `CASEFY_SYSTEM_PROMPT`
+  │   └── crypto.ts                  # AES-256-GCM encryption for stored OAuth tokens
   ├── lib/
   │   └── prisma.ts                  # Prisma client
   └── tests/                         # Vitest unit & MCP discovery tests (`npm test`)
@@ -73,7 +78,7 @@ Welcome to the development log and architecture guide for the **AI Chatbot** in 
   ```
 - **Frontend Stack:**
   - Next.js (App Router), React, Tailwind CSS.
-  - Route Architecture: [`frontend/app/chatbot/page.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/app/chatbot/page.tsx) and [`frontend/app/chatbot/[id]/page.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/app/chatbot/[id]/page.tsx).
+  - Route Architecture: [`frontend/app/chatbot/page.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/app/chatbot/page.tsx), [`frontend/app/chatbot/[id]/page.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/app/chatbot/[id]/page.tsx), and [`frontend/app/integrations/page.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/app/integrations/page.tsx).
   - Global In-Memory Cache: [`frontend/context/AppContext.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/context/AppContext.tsx).
   - Markdown Engine: `react-markdown` + `remark-gfm` with custom `CodeBlock` component.
   - Navigation: Shadcn collapsible sidebar ([`frontend/components/Sidebar.tsx`](file:///Users/navneetkushwaha/Developers/CaseFy.ai/frontend/components/Sidebar.tsx)).
@@ -161,6 +166,10 @@ All endpoints require JWT session authentication (`withCredentials: true`):
 | `PATCH` | `/api/chat/conversations/:id` | Renames a conversation title. |
 | `PATCH` | `/api/chat/conversations/:id/pin` | Pins or unpins a conversation. |
 | `DELETE` | `/api/chat/conversations/:id` | Deletes a conversation and cascades to its messages. |
+| `GET` | `/api/integrations` | Lists connected user integrations (`provider`, `email`, timestamps). |
+| `GET` | `/api/integrations/google/connect` | Generates signed Google OAuth 2.0 consent URL (`gmail.readonly`, `gmail.send`). |
+| `GET` | `/api/integrations/google/callback` | Verifies HMAC `state`, exchanges OAuth code, encrypts & stores tokens in `UserIntegration`. |
+| `DELETE` | `/api/integrations/:provider` | Disconnects an integration and deletes its stored tokens. |
 
 ---
 
@@ -169,8 +178,7 @@ All endpoints require JWT session authentication (`withCredentials: true`):
 1. **Human-in-the-Loop (HITL) Approval:**
    - Pause LangGraph execution (`interrupt()`) before side-effect actions (sending emails, posting to Instagram, modifying data) so the user can **Approve**, **Edit**, or **Reject** in the UI before resuming (`Command({ resume })`).
 2. **Multi-Agent Supervisor & More Tools:**
-   - 📊 **PowerPoint (PPT) Generation Agent**
    - 📄 **Legal Case RAG Analyzer Agent** (connecting chatbot to CaseFy's uploaded PDFs/chunks)
-   - 📧 **Email Agent** (`read_emails`, `write_emails` with HITL confirmation)
+   - 📧 **Email Agent** (`read_emails`, `send_email` using connected Gmail OAuth + HITL confirmation)
    - 📱 **Social Media Agent** (`post_on_instagram` with HITL confirmation)
 3. **Production Hardening:** Input guardrails, structured Zod validation, rate-limit retry mechanisms, and fallback providers.
